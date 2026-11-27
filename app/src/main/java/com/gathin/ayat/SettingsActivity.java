@@ -1,37 +1,45 @@
 package com.gathin.ayat;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Settings screen: choose the ayat pool (all / juz / surah), count, display and audio options. */
+/** Settings screen: ayat pool, display, audio source (network or local folder) and recitation. */
 public class SettingsActivity extends Activity {
 
     private static final String[] MODES = {"all", "juz", "surah"};
     private static final int[] COUNTS = {5, 10, 20, 50, 100, 200, 500, 1000};
     private static final int[] SECONDS = {10, 15, 20, 30, 60};
     private static final String[] LANGS = {"both", "ar", "en"};
+    private static final String[] SOURCES = {"network", "local"};
+    // Common mounts; the SAF picker (OK on the row) can supply any other folder.
+    private static final String[] LOCAL_DIRS = {
+            "", "/storage/usb", "/storage/usb1", "/storage/sdcard1",
+            "/mnt/usb", "/storage/emulated/0/Quran"
+    };
 
-    private final TextView[] values = new TextView[11];
-    private final TextView[] labels = new TextView[11];
-    private final LinearLayout[] rows = new LinearLayout[11];
+    private static final int N = 15;
+    private final TextView[] values = new TextView[N];
+    private final TextView[] labels = new TextView[N];
+    private final LinearLayout[] rows = new LinearLayout[N];
     private int focus;
     private ScrollView scroll;
     private Prefs prefs;
     private int mode, count, juz, surah, seconds;
-    private boolean translation, plain;
-    private int order, lang;
+    private boolean translation, plain, startDua, basmalah;
+    private int order, lang, source;
     private boolean audio;
-    private String audioBase;
+    private String audioBase, localDir;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -48,12 +56,15 @@ public class SettingsActivity extends Activity {
         lang = index(LANGS, prefs.lang());
         audio = prefs.audio();
         audioBase = prefs.audioBase();
+        source = index(SOURCES, prefs.audioSource());
+        localDir = prefs.localDir();
+        startDua = prefs.startDua();
+        basmalah = prefs.basmalah();
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#04120C"));
         scroll.setScrollbarFadingEnabled(false);
         scroll.setVerticalScrollBarEnabled(true);
-        this.scroll = scroll;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(64), dp(48), dp(64), dp(48));
@@ -63,12 +74,11 @@ public class SettingsActivity extends Activity {
         title(box, "AYAT SETTINGS");
         String[] names = {"Source", "Ayat per round", "Juz", "Surah", "Seconds per ayah",
                 "English gloss", "Plain Arabic", "Order", "Language", "Online audio",
-                "Audio host"};
-        for (int i = 0; i < names.length; i++) {
-            row(box, names[i], i);
-        }
+                "Audio host", "Audio source", "Local folder", "Start with isti'adha",
+                "Basmalah at each surah"};
+        for (int i = 0; i < names.length; i++) row(box, names[i], i);
         TextView help = label(15, "#6F8C7C", Gravity.CENTER);
-        help.setText("‹ › change   CH ± / D-pad move   BLUE OK save   BACK cancel");
+        help.setText("‹ › change   CH ± / D-pad move   OK on Local folder picks a folder   BACK save");
         help.setPadding(0, dp(32), 0, 0);
         box.addView(help);
         setContentView(scroll);
@@ -115,6 +125,10 @@ public class SettingsActivity extends Activity {
                 : audioBase;
         String base = audioBase.endsWith(".mp3") ? audioBase : audioBase + "/{0}/{1}.mp3";
         values[10].setText(base);
+        values[11].setText(source == 0 ? "Network" : "Local folder");
+        values[12].setText(localDir.isEmpty() ? "(not set)" : localDir);
+        values[13].setText(startDua ? "On" : "Off");
+        values[14].setText(basmalah ? "On" : "Off");
         for (int i = 0; i < values.length; i++) {
             boolean on = i == focus;
             labels[i].setTextColor(Color.parseColor(on ? "#E8C87A" : "#7FBF9F"));
@@ -139,8 +153,20 @@ public class SettingsActivity extends Activity {
             case 8: lang = (lang + dir + LANGS.length) % LANGS.length; break;
             case 9: audio = !audio; break;
             case 10: audioBase = audioBase.substring(0, audioBase.length() - 1); break;
+            case 11: source = 1 - source; break;
+            case 12: localDir = LOCAL_DIRS[(index(LOCAL_DIRS, localDir) + dir + LOCAL_DIRS.length)
+                    % LOCAL_DIRS.length]; break;
+            case 13: startDua = !startDua; break;
+            case 14: basmalah = !basmalah; break;
         }
         render();
+    }
+
+    private void save() {
+        prefs.save(MODES[mode], COUNTS[count], juz, surah, SECONDS[seconds],
+                translation, plain, order == 0 ? "sequential" : "shuffle", LANGS[lang],
+                audio, audioBase, SOURCES[source], localDir, startDua, basmalah);
+        finish();
     }
 
     @Override
@@ -161,13 +187,29 @@ public class SettingsActivity extends Activity {
                 adjust(1); return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-                prefs.save(MODES[mode], COUNTS[count], juz, surah, SECONDS[seconds],
-                        translation, plain, order == 0 ? "sequential" : "shuffle", LANGS[lang],
-                        audio, audioBase);
-                finish(); return true;
+                if (focus == 12) {
+                    // Let any installed file manager / DocumentsUI pick a folder (USB, SD, mount).
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 42);
+                    return true;
+                }
+                save(); return true;
             case KeyEvent.KEYCODE_BACK:
-                finish(); return true;
+                save(); return true;
             default: return true;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int result, Intent data) {
+        super.onActivityResult(req, result, data);
+        if (req == 42 && result == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                localDir = uri.toString();
+                render();
+            }
         }
     }
 

@@ -17,6 +17,10 @@ final class Prefs {
     static final String LANG = "lang";           // "both" | "ar" | "en"
     static final String AUDIO = "audio";         // online audio mode (bool)
     static final String AUDIO_BASE = "audioBase"; // audio URL template, e.g. http://host/%04d/%03d.mp3
+    static final String AUDIO_SOURCE = "audioSource"; // "network" | "local"
+    static final String LOCAL_DIR = "localDir";  // local folder URI (USB/SD/network mount)
+    static final String START_DUA = "startDua";   // play isti'adha on first launch (bool)
+    static final String BASMALAH = "basmalah";   // play+show basmalah at each surah start (bool)
     private static final String DEFAULT_AUDIO_BASE =
             "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3";
 
@@ -36,6 +40,10 @@ final class Prefs {
     String order() { return p.getString(ORDER, "sequential"); }
     String lang() { return p.getString(LANG, "both"); }
     boolean audio() { return p.getBoolean(AUDIO, false); }
+    String audioSource() { return p.getString(AUDIO_SOURCE, "network"); }
+    String localDir() { return p.getString(LOCAL_DIR, ""); }
+    boolean startDua() { return p.getBoolean(START_DUA, false); }
+    boolean basmalah() { return p.getBoolean(BASMALAH, false); }
     String audioBase() {
         String v = p.getString(AUDIO_BASE, "");
         // Migrate stale defaults / old servers to the current Docker audio server.
@@ -50,12 +58,15 @@ final class Prefs {
 
     void save(String mode, int count, int juz, int surah, int seconds,
               boolean translation, boolean plain, String order, String lang,
-              boolean audio, String audioBase) {
+              boolean audio, String audioBase, String audioSource, String localDir,
+              boolean startDua, boolean basmalah) {
         p.edit()
                 .putString(MODE, mode).putInt(COUNT, count).putInt(JUZ, juz)
                 .putInt(SURAH, surah).putInt(SECONDS, seconds)
                 .putBoolean(TRANSLATION, translation).putBoolean(PLAIN, plain)
                 .putString(ORDER, order).putString(LANG, lang)
-                .putBoolean(AUDIO, audio).putString(AUDIO_BASE, audioBase).apply();
+                .putBoolean(AUDIO, audio).putString(AUDIO_BASE, audioBase)
+                .putString(AUDIO_SOURCE, audioSource).putString(LOCAL_DIR, localDir)
+                .putBoolean(START_DUA, startDua).putBoolean(BASMALAH, basmalah).apply();
     }
 }

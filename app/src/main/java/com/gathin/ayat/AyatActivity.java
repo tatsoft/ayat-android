@@ -39,11 +39,19 @@ public class AyatActivity extends Activity {
     private ScrollView arabicScroll;
     private int rotationMs = 15_000;
 
-    // ---- ONLINE AUDIO ----
+    // ---- AUDIO (network or local folder) ----
     private android.media.MediaPlayer mp;
     private boolean audioLoading;
     private String audioBase;
-    // ---- END ONLINE AUDIO ----
+    /** True while the special isti'adha / basmalah intro is playing (not a real ayah). */
+    private boolean introPlaying;
+    /** Set by show() when a new surah begins; the audio path plays its basmalah first. */
+    private boolean pendingBasmalah;
+    /** Tracks the surah of the last shown ayah, to detect a surah change. */
+    private int lastSurah = -1;
+    /** Whether the app has already run its first-launch isti'adha this process. */
+    private boolean firstLaunchDone;
+    // ---- END AUDIO ----
 
     @Override
     @SuppressWarnings("deprecation")
@@ -203,7 +211,13 @@ public class AyatActivity extends Activity {
             pool.addAll(source.subList(start, start + count));
         }
         position = 0;
+        lastSurah = -1;
         show(0);
+        // First launch: play isti'adha (the ta'awwudh) before the first ayah.
+        if (!firstLaunchDone && prefs.startDua() && prefs.audio()) {
+            firstLaunchDone = true;
+            showIntro(0);   // file 000.mp3 of surah 1 = الاستعاذة
+        }
     }
 
     private final List<QuranData.Ayah> pool = new ArrayList<>();
@@ -223,6 +237,31 @@ public class AyatActivity extends Activity {
         if (pool.isEmpty()) return;
         index = i;
         QuranData.Ayah a = pool.get(index);
+        // A new surah in the pool: flag its basmalah and display it. The audio path
+        // plays 001.mp3 when it next runs, without re-entering show().
+        pendingBasmalah = prefs.basmalah() && a.surah != lastSurah;
+        if (pendingBasmalah) lastSurah = a.surah;
+        showAyahText(a);
+        if (pendingBasmalah) showBasmalahText(a.surah);   // basmalah is shown until audio starts
+    }
+
+    /** Display an intro recitation (isti'adha / basmalah) without changing the ayah. */
+    private void showIntroText(String arabicText, String ref) {
+        arabic.setVisibility(View.VISIBLE);
+        english.setVisibility(View.GONE);
+        englishRule.setVisibility(View.GONE);
+        arabic.setText(arabicText);
+        arabic.setTextSize(42);
+        reference.setText(ref);
+        arabicScroll.scrollTo(0, 0);
+    }
+
+    private void showBasmalahText(int surah) {
+        showIntroText("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+                data.surahs.get(surah - 1).name + "  " + surah + ":Bismillah");
+    }
+
+    private void showAyahText(QuranData.Ayah a) {
         String text = prefs.plain() ? QuranData.strip(a.text) : a.text;
         String lang = prefs.lang();
         arabic.setVisibility("en".equals(lang) ? View.GONE : View.VISIBLE);
@@ -349,66 +388,111 @@ public class AyatActivity extends Activity {
         }
     }
 
-    // ---- ONLINE AUDIO -------------------------------------------------------
+    // ---- AUDIO (network URL or local folder) --------------------------------
 
+    /** Play the current ayah: basmalah first on a new surah, then file 00(N+1) = ayah N. */
     private void loadAudio() {
-        handler.removeCallbacks(advance);   // avoid a double-advance before the clip is ready
-        audioLoading = true;
         QuranData.Ayah a = pool.size() > 0 ? pool.get(index) : null;
-        if (a == null || a.surah < 1 || a.number < 1) {
-            audioLoading = false;
-            return;
-        }
-        audioBase = prefs.audioBase();
-        if (audioBase == null || audioBase.trim().isEmpty()) {
-            audioLoading = false;
-            Toast.makeText(this, "Audio server not set — check Settings",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
-        // audioBase template: "{surah:04d}/{fileNum:03d}.mp3"
-        // surah is 1-based -> e.g. 1 -> "0001"
-        // fileNum is a.number (1-based), where a.number == 1 maps to 001.mp3
-        // (000.mp3 is excluded, it's the Basmalah, index 000)
-        int fileNum = a.number;
-        String url = String.format(audioBase, a.surah, fileNum);
-        mp = new android.media.MediaPlayer();
-        mp.setOnCompletionListener(mpl -> {
-            if (mp != null) { mp.release(); mp = null; }
-            audioLoading = false;
-            // Audio length drove the delay: move on, and keep reciting if audio mode is on.
-            if (!paused && !pool.isEmpty()) moveTo(index + 1);
-            else updateHints(paused);
-        });
-        mp.setOnPreparedListener(mpl -> {
-            try { mp.start(); } catch (Exception e) { /* prepared but start failed */ }
-            audioLoading = false;
-            handler.removeCallbacks(advance);   // clip length now drives rotation
-            counter.setText("AYAT  ·  " + (index + 1) + " / " + pool.size() + "  (♪)");
-            reference.setText(data.surahs.get(a.surah - 1).name + "  " + a.surah + ":" + a.number);
-            meta.setText(url);
-            updateHints(true);
-        });
-        mp.setOnErrorListener((mpl, what, extra) -> {
-            mp.release();
-            mp = null;
-            audioLoading = false;
-            Toast.makeText(this, "Playback failed for " + url, Toast.LENGTH_SHORT).show();
-            updateHints(false);
-            return true;
-        });
-        try {
-            mp.setDataSource(url);
-            mp.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
-            mp.prepareAsync();   // non-blocking: network stream must not freeze the UI thread
-        } catch (Exception e) {
-            mp.release();
-            mp = null;
-            audioLoading = false;
-            Toast.makeText(this, "Cannot load " + url, Toast.LENGTH_SHORT).show();
-            updateHints(false);
+        if (a == null) return;
+        if (pendingBasmalah) {
+            pendingBasmalah = false;
+            showIntro(1);   // 001.mp3 = البسملة of this surah
+        } else {
+            playClip(a.surah, a.number + 1, null);
         }
     }
 
-    // ---- END ONLINE AUDIO ----
+    /** Play a special intro clip: fileNum 0 = isti'adha, 1 = basmalah. */
+    private void showIntro(int fileNum) {
+        QuranData.Ayah a = pool.size() > 0 ? pool.get(index) : null;
+        int surah = a != null ? a.surah : 1;
+        playClip(surah, fileNum, fileNum == 0 ? "الاستعاذة" : "البسملة");
+    }
+
+    /** Resolve and play one clip. introLabel is non-null for isti'adha/basmalah. */
+    private void playClip(int surah, int fileNum, String introLabel) {
+        handler.removeCallbacks(advance);   // avoid a double-advance before the clip is ready
+        stopAudio();
+        audioLoading = true;
+        introPlaying = introLabel != null;
+        final String clipSource = "local".equals(prefs.audioSource()) ? "local" : "network";
+        String url;
+        if ("local".equals(prefs.audioSource())) {
+            String dir = prefs.localDir();
+            String s = String.format("%04d", surah), f = String.format("%03d", fileNum);
+            if (dir.startsWith("content://")) {
+                // SAF tree URI: append the relative file path as a child document.
+                url = dir.endsWith("/") ? dir + s + "/" + f + ".mp3" : dir + "/" + s + "/" + f + ".mp3";
+            } else if (dir.startsWith("/")) {
+                url = "file://" + dir + "/" + s + "/" + f + ".mp3";
+            } else {
+                url = dir + "/" + s + "/" + f + ".mp3";
+            }
+        } else {
+            audioBase = prefs.audioBase();
+            if (audioBase == null || audioBase.trim().isEmpty()) {
+                audioLoading = false;
+                Toast.makeText(this, "Audio server not set — check Settings", Toast.LENGTH_LONG).show();
+                return;
+            }
+            url = String.format(audioBase, surah, fileNum);
+        }
+        final String clipUrl = url;
+        mp = new android.media.MediaPlayer();
+        mp.setOnCompletionListener(mpl -> {
+            mp.release(); mp = null;
+            audioLoading = false;
+            boolean wasIntro = introPlaying;
+            introPlaying = false;
+            if (wasIntro) {
+                // Intro finished: show the real ayah, then recite it.
+                QuranData.Ayah a = pool.get(index);
+                showAyahText(a);
+                if (!paused) loadAudio();
+            } else if (!paused && !pool.isEmpty()) {
+                moveTo(index + 1);
+            } else updateHints(paused);
+        });
+        mp.setOnPreparedListener(mpl -> {
+            try { mp.start(); } catch (Exception ignored) { /* prepared but start failed */ }
+            audioLoading = false;
+            handler.removeCallbacks(advance);   // clip length now drives rotation
+            counter.setText("AYAT  ·  " + (index + 1) + " / " + pool.size() + "  (♪)");
+            if (introPlaying) {
+                reference.setText(introLabel + "  ·  " + clipSource);
+                showIntroText(introLabel.equals("الاستعاذة")
+                        ? "أَعُوذُ بِاللَّهِ مِنَ الشَّيْطَانِ الرَّجِيمِ"
+                        : "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ", introLabel);
+            } else {
+                QuranData.Ayah a = pool.get(index);
+                reference.setText(data.surahs.get(a.surah - 1).name + "  " + a.surah + ":" + a.number);
+            }
+            meta.setText(clipUrl);
+            updateHints(true);
+        });
+        mp.setOnErrorListener((mpl, what, extra) -> {
+            // A missing intro file (e.g. no 000.mp3 outside surah 1) must not block the ayah.
+            mp.release(); mp = null;
+            audioLoading = false;
+            boolean wasIntro = introPlaying;
+            introPlaying = false;
+            Toast.makeText(this, "Playback failed for " + clipUrl, Toast.LENGTH_SHORT).show();
+            if (wasIntro) show(index); else schedule();
+            return true;
+        });
+        try {
+            mp.setDataSource(clipUrl);
+            mp.setAudioStreamType(android.media.AudioManager.STREAM_MUSIC);
+            mp.prepareAsync();   // non-blocking: network stream must not freeze the UI thread
+        } catch (Exception e) {
+            mp.release(); mp = null;
+            audioLoading = false;
+            boolean wasIntro = introPlaying;
+            introPlaying = false;
+            Toast.makeText(this, "Cannot load " + clipUrl, Toast.LENGTH_SHORT).show();
+            if (wasIntro) show(index); else schedule();
+        }
+    }
+
+    // ---- END AUDIO ----
 }
