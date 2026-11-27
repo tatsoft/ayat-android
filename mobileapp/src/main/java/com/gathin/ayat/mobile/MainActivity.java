@@ -190,6 +190,9 @@ public class MainActivity extends Activity {
 
         // Scrubber sits ABOVE the drawer (bottom margin = handle + drawer height).
         scrub = new SeekBar(this);
+        // Fixed LTR so the thumb follows the same direction as flings and the » button:
+        // right/next = larger index, left/previous = smaller index (regardless of UI language).
+        scrub.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         scrub.setMax(pool.size() - 1); scrub.setProgress(index);
         scrub.getProgressDrawable().setColorFilter(0xFF5C7566, android.graphics.PorterDuff.Mode.SRC_IN);
         scrub.getThumb().setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN);
@@ -355,7 +358,7 @@ public class MainActivity extends Activity {
         // Fatiha ayah 1 IS the basmalah — never double it. Tawbah has none.
         if (a.surah != 9 && !(a.surah == 1 && a.number == 1)
                 && prefs.getBoolean("bas", true)) chain.add(1);
-        chain.add(a.number + 1);  // file N = ayah N−1 (verified from quran-index.json)
+        chain.add(a.number + 1);  // file N = ayah N−1 (verified: quran-index.json 0001:002 -> 002.mp3)
         if (prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false)) chain.add(0, 0);
         audioQueue.clear(); audioQueue.addAll(chain);
         int ayahFile = a.number + 1;
