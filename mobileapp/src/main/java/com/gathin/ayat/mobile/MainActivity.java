@@ -15,7 +15,6 @@ import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -37,14 +36,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
-/** Gesture-first Quran reader: swipe, tap, bottom-sheet surahs, FAB search, tafsir. */
+/**
+ * Gesture-first Quran reader with a horizontal control bar, Shia tafsir (Al-Amthal),
+ * dual language, and a unified Islamic theme.
+ */
 public class MainActivity extends Activity {
     private static final String PREF = "m";
     private static final String BASE = "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3";
     private static final String BASMALAH = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ";
-    private static final String TAFSIR_URL = "https://api.alquran.cloud/v1/ayah/%d:%d/ar.waseet";
-    private static final int GOLD = 0xFFE8C87A, CREAM = 0xFFF5F0E1;
+    private static final String AMTHAL = "الأمثل في تفسیر کتاب الله المنزل";
+    private static final String TAFSIR_URL = "https://quran.inoor.ir/fa/ayah/%d/%d/commentary";
+    private static final int GOLD = 0xFFE8C87A, CREAM = 0xFFF5F0E1, INK = 0xFF0A1A12;
 
     private QuranData data;
     private Map<String, String[]> en = new HashMap<>(), tajweed = new HashMap<>();
@@ -54,7 +59,8 @@ public class MainActivity extends Activity {
     private List<QuranData.Ayah> pool = new ArrayList<>();
     private int index = 0;
     private boolean playing;
-    private TextView arabic, ref, now, hint, counter, tafsir;
+    private TextView arabic, ref, now, hint, counter;
+    private TextView playBtn;
     private final int[] sizes = {18, 22, 26, 30, 36, 44};
 
     @Override protected void onCreate(Bundle b) {
@@ -92,40 +98,13 @@ public class MainActivity extends Activity {
         return map;
     }
 
-    // ---------- UI ----------
-    /** Intercepts gestures only outside the floating buttons, so both work. */
-    private class GestureRoot extends FrameLayout {
-        private final GestureDetector d;
-        private final List<View> buttons = new ArrayList<>();
-        private boolean passthrough;
-        GestureRoot(Context c, GestureDetector d) { super(c); this.d = d; }
-
-        boolean onButton(float rawX, float rawY) {
-            for (View v : buttons) {
-                int[] loc = new int[2]; v.getLocationOnScreen(loc);
-                if (rawX >= loc[0] && rawX <= loc[0] + v.getWidth()
-                        && rawY >= loc[1] && rawY <= loc[1] + v.getHeight()) return true;
-            }
-            return false;
-        }
-
-        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
-                passthrough = onButton(e.getRawX(), e.getRawY());
-            return !passthrough;   // intercept everything except taps on the FABs
-        }
-
-        @Override public boolean onTouchEvent(MotionEvent e) {
-            if (passthrough) return false;
-            int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) passthrough = false;
-            if (a == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) { settings(); return true; }
-            return d.onTouchEvent(e);
-        }
+    // ---------- touch ----------
+    /** Simple frame: gesture listener lives on the text area; bar gets normal clicks. */
+    private static class GestureRoot extends FrameLayout {
+        GestureRoot(Context c) { super(c); }
     }
 
     private View buildUi() {
-        final int gold = GOLD;
         GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { toggle(); return true; }
@@ -137,52 +116,58 @@ public class MainActivity extends Activity {
             }
         });
 
-        // Content with subtle repeating Islamic pattern background.
+        GestureRoot root = new GestureRoot(this);
+        root.setBackgroundResource(R.drawable.bg_app);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setBackgroundResource(R.drawable.bg_app);
-
-        ref = txt(gold, 14, true); ref.setGravity(Gravity.CENTER); ref.setPadding(0, 24, 0, 4);
+        // Gestures live on the text surface only — the control bar keeps its own clicks.
+        content.setOnTouchListener((v, e) -> {
+            if (e.getPointerCount() == 2 && e.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+                settings(); return true;
+            }
+            return gd.onTouchEvent(e);
+        });
+        ref = txt(GOLD, 14, true); ref.setGravity(Gravity.CENTER); ref.setPadding(0, 20, 0, 4);
         arabic = txt(CREAM, 30, false); arabic.setGravity(Gravity.CENTER);
-        arabic.setLineSpacing(14, 1.6f); arabic.setPadding(48, 24, 48, 24);
-
-        tafsir = txt(0xFFB9CDBD, 14, false); tafsir.setPadding(48, 8, 48, 16);
-        tafsir.setLineSpacing(6, 1.35f);
-        tafsir.setVisibility(View.GONE);
+        arabic.setLineSpacing(14, 1.6f); arabic.setPadding(40, 24, 40, 24);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout middle = new LinearLayout(this);
         middle.setOrientation(LinearLayout.VERTICAL);
-        middle.addView(arabic, lp()); middle.addView(tafsir, lp());
+        middle.addView(arabic, lp());
         scroll.addView(middle, new ScrollView.LayoutParams(-1, -2));
 
-        now = txt(gold, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
-        counter = txt(0xFF668B76, 12, false); counter.setGravity(Gravity.CENTER);
-        hint = txt(0xFF55705F, 11, false); hint.setGravity(Gravity.CENTER); hint.setPadding(0, 12, 0, 8);
+        now = txt(GOLD, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
+        counter = txt(0xFF9FB5A8, 12, false); counter.setGravity(Gravity.CENTER);
+        hint = txt(0xFF80988A, 11, false); hint.setGravity(Gravity.CENTER); hint.setPadding(0, 8, 0, 4);
         updateHint();
 
         content.addView(ref, lp());
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         content.addView(now, lp()); content.addView(counter, lp()); content.addView(hint, lp());
-
-        // Floating buttons overlay (search + surahs + tafsir + settings).
-        GestureRoot root = new GestureRoot(this, gd);
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout fabCol = new LinearLayout(this);
-        fabCol.setOrientation(LinearLayout.VERTICAL);
-        int m = 40;
-        fabCol.setPadding(0, 0, m, m + 40);
+        // Horizontal control bar at the very bottom — never covers the text.
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(0xE60A1A12);
+        bar.setTag("bar");
+        bar.setPadding(8, 10, 8, 10);
         for (TextView b : new TextView[]{
-                fab("⚙", v -> settings()),    // explicit settings
-                fab("⌕", v -> search()),      // floating search
-                fab("☰", v -> surahs()),      // surah list bottom sheet
-                fab("❔", v -> showTafsir())}) { // tafsir
-            root.buttons.add(b);
-            fabCol.addView(b);
+                btn("⏮", v -> step(-1)),
+                playBtn = btn("▶", v -> toggle()),
+                btn("⏭", v -> step(1)),
+                btn("⌕", v -> search()),
+                btn("☰", v -> surahs()),
+                btn("❔", v -> showTafsir()),
+                btn("ع", v -> toggleLang()),
+                btn("⚙", v -> settings())}) {
+            bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
         }
-        root.addView(fabCol, new FrameLayout.LayoutParams(-2, -1,
-                Gravity.BOTTOM | Gravity.END));
+        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        bar.setTranslationY(-70);
         return root;
     }
 
@@ -192,25 +177,22 @@ public class MainActivity extends Activity {
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
-
     private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(-1, -2); }
 
-    private TextView fab(String label, View.OnClickListener l) {
-        TextView t = txt(GOLD, 26, true);
-        t.setText(label); t.setGravity(Gravity.CENTER);
-        t.setBackground(getResources().getDrawable(R.drawable.fab_bg));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(120, 120);
-        p.topMargin = 24;
-        t.setLayoutParams(p);
+    private TextView btn(String label, View.OnClickListener l) {
+        TextView t = txt(GOLD, 20, true);
+        t.setText(label); t.setGravity(Gravity.CENTER); t.setPadding(0, 10, 0, 10);
+        t.setBackgroundResource(R.drawable.fab_bg);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
+        p.setMargins(3, 0, 3, 0); t.setLayoutParams(p);
         t.setOnClickListener(l);
         return t;
     }
 
     private void updateHint() {
         boolean ar = "ar".equals(prefs.getString("lang", "ar"));
-        hint.setText(ar
-                ? "اسحب · اضغط للتشغيل · نقرتان للغة · ⚙ للإعدادات"
-                : "Swipe · Tap to play · Double-tap · ⚙ Settings");
+        hint.setText(ar ? "اسحب للتنقل · اضغط للتشغيل · نقرتان للغة"
+                : "Swipe to navigate · Tap to play · Double-tap language");
     }
 
     private void show(int i) {
@@ -220,22 +202,15 @@ public class MainActivity extends Activity {
         QuranData.Surah s = data.surahs.get(a.surah - 1);
         boolean ar = "ar".equals(prefs.getString("lang", "ar"));
         ref.setText((ar ? s.name : s.english) + "  " + a.surah + ":" + a.number);
-
-        String text;
-        if (ar) {
-            String[] t = tajweed.get(String.valueOf(a.surah));
-            text = (t != null && a.number - 1 < t.length) ? t[a.number - 1] : a.text;
-        } else {
-            String[] t = en.get(String.valueOf(a.surah));
-            text = (t != null && a.number - 1 < t.length) ? t[a.number - 1] : a.text;
-        }
-        arabic.setText(text);
+        String[] t = (ar ? tajweed : en).get(String.valueOf(a.surah));
+        arabic.setText(t != null && a.number - 1 < t.length ? t[a.number - 1] : a.text);
         arabic.setTextSize(prefs.getInt("size", 30));
         counter.setText((index + 1) + " / " + pool.size());
         now.setText("");
-        tafsir.setVisibility(View.GONE);
-        tafsir.setText("");
+        updatePlayBtn();
     }
+
+    private void updatePlayBtn() { if (playBtn != null) playBtn.setText(playing ? "⏸" : "▶"); }
 
     private void step(int d) { stop(); show(index + d); }
     private void toggle() { if (playing) stop(); else play(); }
@@ -247,55 +222,70 @@ public class MainActivity extends Activity {
         Toast.makeText(this, next.equals("ar") ? "العربية" : "English", Toast.LENGTH_SHORT).show();
     }
 
-    // ---------- AUDIO ----------
+    // ---------- audio ----------
     private void play() {
         if (pool.isEmpty()) return;
         QuranData.Ayah a = pool.get(index);
-        playing = true;
+        playing = true; updatePlayBtn();
         boolean bas = a.number == 1 && prefs.getBoolean("bas", true);
         playClip(a.surah, bas ? 1 : a.number + 1, bas ? BASMALAH : null);
     }
 
     private void playClip(int surah, int fileNum, String intro) {
         stop();
-        String src = prefs.getString("src", "network");
-        String url;
+        playing = true; updatePlayBtn();
+        String src = prefs.getString("src", "network"), url;
         if ("local".equals(src)) {
             String dir = prefs.getString("dir", "");
             String rel = String.format("%04d/%03d.mp3", surah, fileNum);
             url = dir.isEmpty() ? "" : (dir.startsWith("/") ? "file://" : "") + dir + (dir.endsWith("/") ? "" : "/") + rel;
         } else url = String.format(prefs.getString("base", BASE), surah, fileNum);
-        if (url.isEmpty()) { Toast.makeText(this, "Set audio folder in settings", Toast.LENGTH_LONG).show(); playing = false; return; }
+        if (url.isEmpty()) { Toast.makeText(this, "Set audio folder in settings", Toast.LENGTH_LONG).show(); stop(); return; }
         now.setText("♪ " + (intro != null ? intro : "playing…"));
         mp = new MediaPlayer();
         mp.setOnPreparedListener(m -> { try { m.start(); } catch (Exception ignored) {} });
         mp.setOnCompletionListener(m -> {
             stop();
-            if (intro != null && pool.get(index).number == 1) playClip(surah, pool.get(index).number + 1, null);
+            if (intro != null && !pool.isEmpty() && pool.get(index).number == 1)
+                playClip(surah, pool.get(index).number + 1, null);
             else if (prefs.getBoolean("auto", false)) { show(index + 1); play(); }
         });
-        mp.setOnErrorListener((m, w, e) -> { stop(); Toast.makeText(this, "Audio failed", Toast.LENGTH_SHORT).show(); return true; });
+        mp.setOnErrorListener((m, w, e) -> {
+            stop(); Toast.makeText(this, "Audio failed — check source in ⚙", Toast.LENGTH_LONG).show();
+            return true;
+        });
         try {
             mp.setDataSource(url); mp.setAudioStreamType(AudioManager.STREAM_MUSIC); mp.prepareAsync();
-        } catch (Exception e) { stop(); Toast.makeText(this, "Cannot play: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
+        } catch (Exception e) { stop(); Toast.makeText(this, "Cannot play: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
     }
 
     private void stop() {
         if (mp != null) { try { mp.stop(); } catch (Exception ignored) {} mp.release(); mp = null; }
         playing = false;
         if (now != null) now.setText("");
+        updatePlayBtn();
     }
 
-    // ---------- SURAH BOTTOM SHEET ----------
-    private void surahs() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+    // ---------- dialogs (high contrast) ----------
+    private LinearLayout dialogBox() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(INK);
         box.setPadding(32, 24, 32, 24);
-        TextView title = txt(GOLD, 18, true);
-        title.setText("📖 اختر سورة / Choose Surah"); title.setPadding(0, 0, 0, 16);
-        box.addView(title, lp());
+        return box;
+    }
+    private AlertDialog showDialog(String title, View view) {
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog)
+                .setTitle(title).setView(view).setNegativeButton("✕", null).create();
+        d.getWindow().setBackgroundDrawableResource(R.drawable.dialog_bg);
+        d.show();
+        return d;
+    }
+
+    private void surahs() {
+        LinearLayout box = dialogBox(), list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
         final AlertDialog[] holder = new AlertDialog[1];
-        ScrollView sc = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
         for (final QuranData.Surah s : data.surahs) {
             TextView row = txt(CREAM, 16, false);
             row.setText(s.number + ". " + s.name + " — " + s.english);
@@ -308,50 +298,18 @@ public class MainActivity extends Activity {
             });
             list.addView(row, lp());
         }
-        sc.addView(list, new ScrollView.LayoutParams(-1, -2));
+        ScrollView sc = new ScrollView(this); sc.addView(list);
         box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
-        holder[0] = new AlertDialog.Builder(this).setTitle("Surahs").setView(box)
-                .setNegativeButton("Close", null).create();
-        holder[0].show();
+        holder[0] = showDialog("📖 Surahs / السور", box);
     }
 
-    // ---------- TAFSIR ----------
-    private void showTafsir() {
-        QuranData.Ayah a = pool.get(index);
-        tafsir.setVisibility(View.VISIBLE);
-        tafsir.setText("…جارٍ تحميل التفسير");
-        net.execute(() -> {
-            String result = fetchTafsir(a.surah, a.number);
-            runOnUiThread(() -> {
-                tafsir.setText(result == null ? "التفسير غير متاح حالياً (يتطلب اتصالاً بالإنترنت)"
-                        : "📖 التفسير الوسيط (غير شيعي — مصدر: alquran.cloud):\n" + result);
-            });
-        });
-    }
-
-    private String fetchTafsir(int surah, int ayah) {
-        try {
-            HttpURLConnection c = (HttpURLConnection) new URL(String.format(TAFSIR_URL, surah, ayah)).openConnection();
-            c.setConnectTimeout(9000); c.setReadTimeout(9000);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192]; int n;
-            InputStream in = c.getInputStream();
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            in.close();
-            JSONObject j = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
-            String t = j.getJSONObject("data").getString("text").trim();
-            // keep readable excerpt
-            return t.length() > 900 ? t.substring(0, 900) + "…" : t;
-        } catch (Exception e) { return null; }
-    }
-
-    // ---------- SEARCH ----------
     private void search() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 32, 40, 32);
-        EditText field = new EditText(this); field.setHint("ابحث / Search…"); field.setTextSize(18);
-        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout box = dialogBox();
+        EditText field = new EditText(this);
+        field.setHint("ابحث / Search…"); field.setTextColor(CREAM); field.setHintTextColor(0xFF9FB5A8);
+        field.setTextSize(18);
         LinearLayout res = new LinearLayout(this); res.setOrientation(LinearLayout.VERTICAL);
+        final AlertDialog[] holder = new AlertDialog[1];
         field.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -370,10 +328,9 @@ public class MainActivity extends Activity {
                 if (hits.isEmpty()) { TextView t = txt(0xFF9FB5A8, 14, false); t.setText("لا نتائج / No results"); res.addView(t, lp()); }
             }
         });
-        box.addView(field, lp()); ScrollView sc = new ScrollView(this); sc.addView(res); box.addView(sc, lp());
-        holder[0] = new AlertDialog.Builder(this).setTitle("Search").setView(box)
-                .setNegativeButton("Close", null).create();
-        holder[0].show();
+        box.addView(field, lp());
+        ScrollView sc = new ScrollView(this); sc.addView(res); box.addView(sc, lp());
+        holder[0] = showDialog("Search / البحث", box);
     }
 
     private List<QuranData.Ayah> searchEn(String query) {
@@ -386,39 +343,89 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    // ---------- SETTINGS ----------
+    // ---------- Shia tafsir: Al-Amthal by Nasir Makarim Shirazi ----------
+    private void showTafsir() {
+        QuranData.Ayah a = pool.get(index);
+        LinearLayout box = dialogBox();
+        TextView body = txt(CREAM, 15, false);
+        body.setLineSpacing(8, 1.4f);
+        body.setText("…جارٍ تحميل تفسير الأمثل");
+        ScrollView sc = new ScrollView(this); sc.addView(body, lp());
+        box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+        showDialog("📖 الأمثل — الشيرازي", box);
+        net.execute(() -> {
+            String result = fetchAmthal(a.surah, a.number);
+            runOnUiThread(() -> body.setText(result == null
+                    ? "تعذّر تحميل التفسير — تحقق من الاتصال بالإنترنت."
+                    : result));
+        });
+    }
+
+    /** Scrapes the inoor.ir Nuxt payload for the Al-Amthal tafsir entry. */
+    private String fetchAmthal(int surah, int ayah) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(String.format(TAFSIR_URL, surah, ayah)).openConnection();
+            c.setConnectTimeout(12000); c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            InputStream in = c.getInputStream();
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            String html = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            Matcher m = Pattern.compile("<script[^>]*type=\"application/json\"[^>]*>(.*?)</script>", Pattern.DOTALL).matcher(html);
+            if (!m.find()) return null;
+            JSONArray d = new JSONArray(m.group(1));
+            for (int i = 0; i < d.length(); i++) {
+                if (AMTHAL.equals(d.optString(i))) {
+                    for (int j = i - 1; j >= Math.max(0, i - 20); j--) {
+                        Object o = d.opt(j);
+                        if (o instanceof JSONObject) {
+                            int t = ((JSONObject) o).optInt("Text", -1);
+                            if (t >= 0 && t < d.length() && d.optString(t).length() > 60) {
+                                String text = d.getString(t);
+                                return text.length() > 1400 ? text.substring(0, 1400) + "…" : text;
+                            }
+                        }
+                    }
+                }
+            }
+            return null;
+        } catch (Exception e) { return null; }
+    }
+
+    // ---------- settings ----------
     private void settings() {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(40, 32, 40, 32);
+        LinearLayout box = dialogBox();
         EditText base = new EditText(this); base.setText(prefs.getString("base", BASE)); base.setTextSize(12);
-        EditText dir = new EditText(this); dir.setText(prefs.getString("dir", "")); dir.setHint("/storage/usb/…"); dir.setTextSize(12);
+        base.setTextColor(CREAM);
+        EditText dir = new EditText(this); dir.setText(prefs.getString("dir", "")); dir.setHint("/storage/usb/…");
+        dir.setTextSize(12); dir.setTextColor(CREAM); dir.setHintTextColor(0xFF9FB5A8);
         box.addView(label("Audio URL / رابط الصوت")); box.addView(base, lp());
         box.addView(label("Local folder / مجلد محلي")); box.addView(dir, lp());
-        boolean ar = "ar".equals(prefs.getString("lang", "ar"));
-        box.addView(menu("Language / اللغة: " + (ar ? "العربية" : "English"), v -> {
-            new AlertDialog.Builder(this).setTitle("Language").setItems(new String[]{"العربية", "English"}, (d, w) -> {
-                prefs.edit().putString("lang", w == 0 ? "ar" : "en").apply(); updateHint(); show(index); settings();
-            }).show();
+        box.addView(menu("Language / اللغة: " + ("ar".equals(prefs.getString("lang", "ar")) ? "العربية" : "English"), v -> {
+            new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle("Language")
+                    .setItems(new String[]{"العربية", "English"}, (d, w) -> {
+                        prefs.edit().putString("lang", w == 0 ? "ar" : "en").apply(); updateHint(); show(index);
+                    }).show();
         }));
         box.addView(menu("Text size / حجم النص: " + prefs.getInt("size", 30), v -> {
             String[] labels = new String[sizes.length];
             for (int i = 0; i < sizes.length; i++) labels[i] = String.valueOf(sizes[i]);
-            new AlertDialog.Builder(this).setTitle("Text size").setItems(labels, (d, w) -> {
-                prefs.edit().putInt("size", sizes[w]).apply(); show(index); settings();
-            }).show();
+            new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle("Text size")
+                    .setItems(labels, (d, w) -> { prefs.edit().putInt("size", sizes[w]).apply(); show(index); }).show();
         }));
         box.addView(toggle("Basmalah / البسملة", "bas", true));
         box.addView(toggle("Auto-play / تشغيل تلقائي", "auto", false));
-        new AlertDialog.Builder(this).setTitle("Settings / الإعدادات").setView(box)
+        new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle("Settings / الإعدادات")
+                .setView(box)
                 .setPositiveButton("Save / حفظ", (d, w) -> prefs.edit()
                         .putString("base", base.getText().toString().trim())
                         .putString("dir", dir.getText().toString().trim()).apply())
                 .setNegativeButton("Cancel / إلغاء", null).show();
     }
 
-    private TextView label(String s) {
-        TextView t = txt(0xFF9FB5A8, 13, false); t.setPadding(0, 16, 0, 4); t.setText(s); return t;
-    }
+    private TextView label(String s) { TextView t = txt(0xFF9FB5A8, 13, false); t.setPadding(0, 16, 0, 4); t.setText(s); return t; }
     private TextView menu(String text, View.OnClickListener l) {
         TextView t = txt(GOLD, 15, false); t.setPadding(8, 20, 8, 20); t.setText(text); t.setOnClickListener(l); return t;
     }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AyatTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_app</item>
+        <item name="android:colorBackground">#0A1A12</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">#0A1A12</item>
+        <item name="android:navigationBarColor">#0A1A12</item>
+    </style>
+</resources>
