@@ -241,8 +241,8 @@ public class AyatActivity extends Activity {
         // plays 001.mp3 when it next runs, without re-entering show().
         pendingBasmalah = prefs.basmalah() && a.surah != lastSurah;
         if (pendingBasmalah) lastSurah = a.surah;
-        showAyahText(a);
-        if (pendingBasmalah) showBasmalahText(a.surah);   // basmalah is shown until audio starts
+        // Show basmalah for a new surah, otherwise the ayah itself.
+        if (pendingBasmalah) showBasmalahText(a.surah); else showAyahText(a);
     }
 
     /** Display an intro recitation (isti'adha / basmalah) without changing the ayah. */
@@ -417,17 +417,11 @@ public class AyatActivity extends Activity {
         introPlaying = introLabel != null;
         final String clipSource = "local".equals(prefs.audioSource()) ? "local" : "network";
         String url;
-        if ("local".equals(prefs.audioSource())) {
+        if ("local".equals(clipSource)) {
             String dir = prefs.localDir();
-            String s = String.format("%04d", surah), f = String.format("%03d", fileNum);
-            if (dir.startsWith("content://")) {
-                // SAF tree URI: append the relative file path as a child document.
-                url = dir.endsWith("/") ? dir + s + "/" + f + ".mp3" : dir + "/" + s + "/" + f + ".mp3";
-            } else if (dir.startsWith("/")) {
-                url = "file://" + dir + "/" + s + "/" + f + ".mp3";
-            } else {
-                url = dir + "/" + s + "/" + f + ".mp3";
-            }
+            String rel = String.format("%04d/%03d.mp3", surah, fileNum);
+            url = dir.startsWith("/") ? "file://" + dir + "/" + rel
+                    : dir + (dir.endsWith("/") ? "" : "/") + rel;
         } else {
             audioBase = prefs.audioBase();
             if (audioBase == null || audioBase.trim().isEmpty()) {
