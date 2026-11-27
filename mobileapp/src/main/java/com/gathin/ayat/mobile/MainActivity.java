@@ -7,7 +7,10 @@ import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
@@ -17,6 +20,8 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -55,16 +61,21 @@ public class MainActivity extends Activity {
     private QuranData data;
     private Map<String, String[]> en = new HashMap<>(), tajweed = new HashMap<>();
     private SharedPreferences prefs;
-    private final ExecutorService net = Executors.newSingleThreadExecutor();
+    private final ExecutorService net = Executors.newFixedThreadPool(4);
     private MediaPlayer mp;
     private List<QuranData.Ayah> pool = new ArrayList<>();
     private int index = 0;
     private boolean playing;
     private TextView arabic, ref, now, counter, playBtn;
+    private ProgressBar progress;
+    private SeekBar scrub;
     private final int[] sizes = {18, 22, 26, 30, 36, 44};
     private final Queue<Integer> audioQueue = new ArrayDeque<>();
     private final Set<Integer> warmed = new HashSet<>();
     private final Map<Integer, MediaPlayer> cache = new HashMap<>();
+    private final Map<String, Integer> durations = new HashMap<>(); // "surah:ayah" -> ms
+    private final Handler ticker = new Handler(Looper.getMainLooper());
+    private Runnable tick;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -73,6 +84,7 @@ public class MainActivity extends Activity {
             data = QuranData.load(this);
             en = readMap("quran-en.json");
             tajweed = readMap("quran-tajweed.json");
+            loadDurations();
         } catch (Exception e) {
             Toast.makeText(this, tr("Data failed to load", "تعذّر تحميل البيانات"), Toast.LENGTH_LONG).show();
             finish(); return;
@@ -102,6 +114,20 @@ public class MainActivity extends Activity {
             map.put(String.valueOf(s), v);
         }
         return map;
+    }
+
+    /** Audio timings from quran-index.json: file N = ayah N−1; duration per ayah. */
+    private void loadDurations() throws Exception {
+        InputStream in = getAssets().open("audio-timings.json");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192]; int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        in.close();
+        JSONObject root = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+        for (Iterator<String> it = root.keys(); it.hasNext(); ) {
+            String key = it.next();
+            durations.put(key, root.getInt(key));
+        }
     }
 
     // ---------- UI ----------
@@ -140,16 +166,35 @@ public class MainActivity extends Activity {
         });
 
         ref = txt(GOLD, 14, true); ref.setGravity(Gravity.CENTER); ref.setPadding(0, 20, 0, 4);
-        arabic = txt(CREAM, 30, false); arabic.setGravity(Gravity.CENTER);
+        arabic = txt(CREAM, 30, false);
+        arabic.setGravity(Gravity.CENTER); // ayah text centred in the remaining space
         arabic.setLineSpacing(14, 1.6f); arabic.setPadding(40, 24, 40, 24);
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true); // centre short ayahs, scroll long ones
         scroll.setOnTouchListener((v, e) -> detector.onTouchEvent(e));
-        scroll.addView(arabic, new ScrollView.LayoutParams(-1, -2));
+        scroll.addView(arabic, new ScrollView.LayoutParams(-1, -1));
         now = txt(GOLD, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
         counter = txt(0xFF9FB5A8, 12, false); counter.setGravity(Gravity.CENTER);
         content.addView(ref, lp());
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        content.addView(now, lp()); content.addView(counter, lp());
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000); progress.setProgress(0);
+        progress.getProgressDrawable().setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN);
+        content.addView(now, lp()); content.addView(progress,
+                new LinearLayout.LayoutParams(-1, 6)); content.addView(counter, lp());
+        // Drag the small thumb along the line above the buttons to jump between ayahs.
+        scrub = new SeekBar(this);
+        scrub.setMax(pool.size() - 1); scrub.setProgress(index);
+        scrub.getProgressDrawable().setColorFilter(0xFF5C7566, android.graphics.PorterDuff.Mode.SRC_IN);
+        scrub.getThumb().setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN);
+        scrub.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                if (fromUser) show(p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { stop(); }
+            @Override public void onStopTrackingTouch(SeekBar s) { }
+        });
+        content.addView(scrub, lp()); // sits just above the control bar
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
         // Wide bar (variant ③): three large labeled taps on top, four utilities below.
@@ -161,9 +206,9 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (TextView b : new TextView[]{
-                btn(tr("Prev", "السابق"), v -> step(-1)),
-                playBtn = btn(tr("Play", "تشغيل"), v -> toggle()),
-                btn(tr("Next", "التالي"), v -> step(1))}) {
+                btn("«", v -> step(-1)),
+                playBtn = btn("▶", v -> toggle()),
+                btn("»", v -> step(1))}) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 52, 1f);
             p.setMargins(3, 0, 3, 0); b.setLayoutParams(p); row.addView(b);
         }
@@ -172,12 +217,12 @@ public class MainActivity extends Activity {
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setGravity(Gravity.CENTER);
         for (TextView b : new TextView[]{
-                tool(tr("Search", "بحث"), v -> search()),
-                tool(tr("Surahs", "سور"), v -> surahs()),
-                tool(tr("Tafsir", "تفسير"), v -> showTafsir()),
+                tool("⌕", v -> search()),
+                tool("☰", v -> surahs()),
+                tool("❝", v -> showTafsir()),
                 tool("A±", v -> fontSizeDialog()),
-                tool(ar() ? "EN" : "عربي", v -> toggleLang()),
-                tool(tr("Set", "إعداد"), v -> settings())}) {
+                tool(ar() ? "EN" : "ع", v -> toggleLang()),
+                tool("⚙", v -> settings())}) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
             p.setMargins(10, 8, 10, 0); b.setLayoutParams(p); tools.addView(b);
         }
@@ -196,7 +241,7 @@ public class MainActivity extends Activity {
     private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(-1, -2); }
 
     private TextView btn(String label, View.OnClickListener l) {
-        TextView t = txt(GOLD, 14, true);
+        TextView t = txt(GOLD, 26, true);
         t.setText(label); t.setGravity(Gravity.CENTER);
         t.setBackgroundResource(R.drawable.fab_bg);
         t.setOnClickListener(l);
@@ -221,8 +266,9 @@ public class MainActivity extends Activity {
         counter.setText((index + 1) + " / " + pool.size());
         now.setText("");
         updatePlayBtn();
+        if (scrub != null && scrub.getProgress() != index) scrub.setProgress(index);
     }
-    private void updatePlayBtn() { if (playBtn != null) playBtn.setText(tr(playing ? "Pause" : "Play", playing ? "إيقاف" : "تشغيل")); }
+    private void updatePlayBtn() { if (playBtn != null) playBtn.setText(playing ? "❚❚" : "▶"); }
     private void step(int d) { stop(); show(index + d); }
     private void toggle() { if (playing) stop(); else play(); }
     private void resize(int d) {
@@ -252,20 +298,18 @@ public class MainActivity extends Activity {
         return String.format(prefs.getString("base", BASE), surah, fileNum);
     }
 
-    /** Prepare the whole chain off the UI thread so no gap between clips. */
-    private void warm(List<Integer> files, int surah, Runnable onReady) {
+    /** Prepare the ayah clip off the UI thread. Isti'adha/basmalah are bundled assets. */
+    private void warm(int surah, int file, Runnable onReady) {
         net.execute(() -> {
-            for (int f : files) {
-                if (warmed.contains(f)) continue;
-                String u = url(surah, f);
-                if (u.isEmpty()) continue;
-                MediaPlayer p = new MediaPlayer();
-                try {
+            String u = url(surah, file);
+            MediaPlayer p = new MediaPlayer();
+            try {
+                if (!u.isEmpty()) {
                     p.setDataSource(u); p.setAudioStreamType(AudioManager.STREAM_MUSIC);
-                    p.prepare(); // blocking, on background thread
-                    synchronized (cache) { cache.put(f, p); warmed.add(f); }
-                } catch (Exception e) { try { p.release(); } catch (Exception ignored) {} }
-            }
+                    p.prepare();
+                    synchronized (cache) { cache.put(file, p); warmed.add(file); }
+                }
+            } catch (Exception e) { try { p.release(); } catch (Exception ignored) {} }
             runOnUiThread(onReady);
         });
     }
@@ -273,22 +317,18 @@ public class MainActivity extends Activity {
     private void play() {
         if (pool.isEmpty()) return;
         QuranData.Ayah a = pool.get(index);
+        playing = true; updatePlayBtn(); syncText(null);
+        // 0 = isti'adha asset, 1 = basmalah asset, N>1 = ayah file N (N = ayah+1)
         List<Integer> chain = new ArrayList<>();
-        // Isti'adha once per session, then basmalah per surah, then the ayah.
         if (prefs.getBoolean("bas", true)) chain.add(1);
         chain.add(a.number + 1);
-        boolean withIsti = prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false);
-        if (withIsti) chain.add(0); // will be moved to front below
-        Collections.sort(chain, (x, y) -> Integer.compare(rank(x), rank(y)));
-        playing = true; updatePlayBtn();
-        syncText(null);
-        warm(chain, a.surah, () -> {
-            if (!playing) return;
-            audioQueue.clear(); audioQueue.addAll(chain);
-            nextClip();
-        });
+        if (prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false)) chain.add(0, 0);
+        audioQueue.clear(); audioQueue.addAll(chain);
+        int ayahFile = a.number + 1;
+        if (!warmed.contains(ayahFile)) {
+            warm(a.surah, ayahFile, () -> { if (playing) nextClip(); });
+        } else nextClip();
     }
-    private int rank(int file) { return file == 0 ? 0 : file == 1 ? 1 : 2; }
 
     private void nextClip() {
         if (!playing) return;
@@ -302,9 +342,29 @@ public class MainActivity extends Activity {
 
     /** Keep the visible ayah in step with the recitation clip. */
     private void syncText(Integer file) {
+        if (tick != null) { ticker.removeCallbacks(tick); tick = null; }
         arabic.setTextColor(file == null || file < 2 ? CREAM : GOLD);
         now.setText(file == null ? "" : "♪ " + (file == 0 ? tr("Isti'adha", "الاستعاذة")
                 : file == 1 ? tr("Basmalah", "البسملة") : tr("Recitation", "التلاوة")));
+        if (file == null || file < 2) { progress.setProgress(0); return; }
+        // file N = ayah N−1 (per quran-index.json). Advance the highlight at the
+        // recorded duration, not at MediaPlayer completion, so text and voice agree.
+        final int ayah = file - 1;
+        QuranData.Ayah a = pool.get(index);
+        final int ms = durations.containsKey(a.surah + ":" + ayah)
+                ? durations.get(a.surah + ":" + ayah) : 0;
+        if (ms <= 0) return;
+        final long end = System.currentTimeMillis() + ms;
+        tick = new Runnable() {
+            @Override public void run() {
+                if (!playing) return;
+                long left = end - System.currentTimeMillis();
+                progress.setProgress((int) (1000L * (ms - Math.max(0, left)) / ms));
+                if (left <= 0) { arabic.setTextColor(CREAM); return; }
+                ticker.postDelayed(this, 100);
+            }
+        };
+        ticker.postDelayed(tick, 100);
     }
 
     private void finishChain() {
@@ -317,24 +377,32 @@ public class MainActivity extends Activity {
     private void playClip(int surah, int fileNum, String label) {
         stopAudioOnly();
         playing = true; updatePlayBtn(); syncText(fileNum);
-        MediaPlayer cached;
-        synchronized (cache) { cached = cache.get(fileNum); }
-        if (cached != null) {
-            mp = cached;
-            try { mp.seekTo(0); mp.setOnCompletionListener(m -> nextClip()); mp.start(); } catch (Exception e) { nextClip(); }
-            return;
-        }
-        String u = url(surah, fileNum);
-        if (u.isEmpty()) { Toast.makeText(this, tr("Set the audio source", "حدّد مصدر الصوت"), Toast.LENGTH_LONG).show(); stop(); return; }
         mp = new MediaPlayer();
-        mp.setOnPreparedListener(m -> { try { m.start(); } catch (Exception ignored) {} });
         mp.setOnCompletionListener(m -> nextClip());
         mp.setOnErrorListener((m, w, e) -> {
             Toast.makeText(this, tr("Audio failed — check source", "تعذّر الصوت — تحقق من المصدر"), Toast.LENGTH_LONG).show();
             stop(); return true;
         });
         try {
-            mp.setDataSource(u); mp.setAudioStreamType(AudioManager.STREAM_MUSIC); mp.prepareAsync();
+            if (fileNum == 0 || fileNum == 1) {
+                // Bundled once — no network, no repeated download.
+                int raw = fileNum == 0 ? R.raw.istiadha : R.raw.basmalah;
+                mp.setDataSource(this, Uri.parse("android.resource://" + getPackageName() + "/" + raw));
+                mp.prepare(); mp.start();
+            } else {
+                MediaPlayer cached;
+                synchronized (cache) { cached = cache.get(fileNum); }
+                if (cached != null) {
+                    mp.release(); mp = cached;
+                    mp.seekTo(0); mp.setOnCompletionListener(m -> nextClip()); mp.start();
+                } else {
+                    String u = url(surah, fileNum);
+                    if (u.isEmpty()) { Toast.makeText(this, tr("Set the audio source", "حدّد مصدر الصوت"), Toast.LENGTH_LONG).show(); stop(); return; }
+                    mp.setDataSource(u); mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                    mp.setOnPreparedListener(m -> { try { m.start(); } catch (Exception ignored) {} });
+                    mp.prepareAsync();
+                }
+            }
         } catch (Exception e) { stop(); Toast.makeText(this, tr("Cannot play", "لا يمكن التشغيل"), Toast.LENGTH_LONG).show(); }
     }
     private void stopAudioOnly() {
@@ -345,7 +413,10 @@ public class MainActivity extends Activity {
         }
         now.setText("");
     }
-    private void stop() { stopAudioOnly(); playing = false; audioQueue.clear(); updatePlayBtn(); syncText(null); }
+    private void stop() {
+        if (tick != null) { ticker.removeCallbacks(tick); tick = null; }
+        stopAudioOnly(); playing = false; audioQueue.clear(); updatePlayBtn(); syncText(null);
+    }
 
     // ---------- dialogs ----------
     private LinearLayout dialogBox() {
