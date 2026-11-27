@@ -93,13 +93,33 @@ public class MainActivity extends Activity {
     }
 
     // ---------- UI ----------
-    /** Full-screen interceptor: gestures work even over the ScrollView. */
+    /** Intercepts gestures only outside the floating buttons, so both work. */
     private class GestureRoot extends FrameLayout {
         private final GestureDetector d;
+        private final List<View> buttons = new ArrayList<>();
+        private boolean passthrough;
         GestureRoot(Context c, GestureDetector d) { super(c); this.d = d; }
-        @Override public boolean onInterceptTouchEvent(MotionEvent e) { return true; }
+
+        boolean onButton(float rawX, float rawY) {
+            for (View v : buttons) {
+                int[] loc = new int[2]; v.getLocationOnScreen(loc);
+                if (rawX >= loc[0] && rawX <= loc[0] + v.getWidth()
+                        && rawY >= loc[1] && rawY <= loc[1] + v.getHeight()) return true;
+            }
+            return false;
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                passthrough = onButton(e.getRawX(), e.getRawY());
+            return !passthrough;   // intercept everything except taps on the FABs
+        }
+
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (e.getPointerCount() == 2 && e.getAction() == MotionEvent.ACTION_DOWN) { settings(); return true; }
+            if (passthrough) return false;
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) passthrough = false;
+            if (a == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) { settings(); return true; }
             return d.onTouchEvent(e);
         }
     }
@@ -107,6 +127,7 @@ public class MainActivity extends Activity {
     private View buildUi() {
         final int gold = GOLD;
         GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return true; }
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { toggle(); return true; }
             @Override public boolean onDoubleTap(MotionEvent e) { toggleLang(); return true; }
             @Override public void onLongPress(MotionEvent e) { search(); }
@@ -144,18 +165,22 @@ public class MainActivity extends Activity {
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         content.addView(now, lp()); content.addView(counter, lp()); content.addView(hint, lp());
 
-        // Floating buttons overlay (search + surahs + tafsir), outside gesture interception.
-        FrameLayout root = new GestureRoot(this, gd);
+        // Floating buttons overlay (search + surahs + tafsir + settings).
+        GestureRoot root = new GestureRoot(this, gd);
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout fabCol = new LinearLayout(this);
         fabCol.setOrientation(LinearLayout.VERTICAL);
-        fabCol.setGravity(Gravity.BOTTOM | Gravity.END);
         int m = 40;
         fabCol.setPadding(0, 0, m, m + 40);
-        fabCol.addView(fab("⌕", v -> search()));       // floating search
-        fabCol.addView(fab("☰", v -> surahs()));       // surah list bottom sheet
-        fabCol.addView(fab("❔", v -> showTafsir()));   // tafsir
+        for (TextView b : new TextView[]{
+                fab("⚙", v -> settings()),    // explicit settings
+                fab("⌕", v -> search()),      // floating search
+                fab("☰", v -> surahs()),      // surah list bottom sheet
+                fab("❔", v -> showTafsir())}) { // tafsir
+            root.buttons.add(b);
+            fabCol.addView(b);
+        }
         root.addView(fabCol, new FrameLayout.LayoutParams(-2, -1,
                 Gravity.BOTTOM | Gravity.END));
         return root;
@@ -184,8 +209,8 @@ public class MainActivity extends Activity {
     private void updateHint() {
         boolean ar = "ar".equals(prefs.getString("lang", "ar"));
         hint.setText(ar
-                ? "اسحب · اضغط للتشغيل · نقرتان للغة · إصبعان للإعدادات"
-                : "Swipe · Tap to play · Double-tap language · Two fingers settings");
+                ? "اسحب · اضغط للتشغيل · نقرتان للغة · ⚙ للإعدادات"
+                : "Swipe · Tap to play · Double-tap · ⚙ Settings");
     }
 
     private void show(int i) {
