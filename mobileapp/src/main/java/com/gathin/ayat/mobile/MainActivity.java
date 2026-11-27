@@ -31,11 +31,14 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -57,9 +60,11 @@ public class MainActivity extends Activity {
     private List<QuranData.Ayah> pool = new ArrayList<>();
     private int index = 0;
     private boolean playing;
-    private TextView arabic, ref, now, hint, counter, playBtn;
+    private TextView arabic, ref, now, counter, playBtn;
     private final int[] sizes = {18, 22, 26, 30, 36, 44};
     private final Queue<Integer> audioQueue = new ArrayDeque<>();
+    private final Set<Integer> warmed = new HashSet<>();
+    private final Map<Integer, MediaPlayer> cache = new HashMap<>();
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -142,35 +147,43 @@ public class MainActivity extends Activity {
         scroll.addView(arabic, new ScrollView.LayoutParams(-1, -2));
         now = txt(GOLD, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
         counter = txt(0xFF9FB5A8, 12, false); counter.setGravity(Gravity.CENTER);
-        hint = txt(0xFF80988A, 11, false); hint.setGravity(Gravity.CENTER); hint.setPadding(0, 8, 0, 4);
         content.addView(ref, lp());
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
-        content.addView(now, lp()); content.addView(counter, lp()); content.addView(hint, lp());
+        content.addView(now, lp()); content.addView(counter, lp());
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
 
-        // Square control bar: clear labels, no covering of the text, font +/- included.
+        // Wide bar (variant ③): three large labeled taps on top, four utilities below.
+        // No usage hints — the labels explain themselves.
         LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER);
+        bar.setOrientation(LinearLayout.VERTICAL);
         bar.setBackgroundColor(0xF20A1A12);
-        bar.setPadding(6, 10, 6, 10);
+        bar.setPadding(10, 12, 10, 12);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
         for (TextView b : new TextView[]{
                 btn(tr("Prev", "السابق"), v -> step(-1)),
                 playBtn = btn(tr("Play", "تشغيل"), v -> toggle()),
-                btn(tr("Next", "التالي"), v -> step(1)),
-                btn(tr("Search", "بحث"), v -> search()),
-                btn(tr("Surahs", "سور"), v -> surahs()),
-                btn(tr("Tafsir", "تفسير"), v -> showTafsir()),
-                btn("A−", v -> resize(-1)),
-                btn("A+", v -> resize(1)),
-                btn(ar() ? "EN" : "عربي", v -> toggleLang()),
-                btn(tr("Set", "إعداد"), v -> settings())}) {
-            bar.addView(b, new LinearLayout.LayoutParams(0, -2, 1f));
+                btn(tr("Next", "التالي"), v -> step(1))}) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 52, 1f);
+            p.setMargins(3, 0, 3, 0); b.setLayoutParams(p); row.addView(b);
         }
+        bar.addView(row, lp());
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER);
+        for (TextView b : new TextView[]{
+                tool(tr("Search", "بحث"), v -> search()),
+                tool(tr("Surahs", "سور"), v -> surahs()),
+                tool(tr("Tafsir", "تفسير"), v -> showTafsir()),
+                tool("A±", v -> fontSizeDialog()),
+                tool(ar() ? "EN" : "عربي", v -> toggleLang()),
+                tool(tr("Set", "إعداد"), v -> settings())}) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.setMargins(10, 8, 10, 0); b.setLayoutParams(p); tools.addView(b);
+        }
+        bar.addView(tools, lp());
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        bar.setTranslationY(-70);
         barRef[0] = bar;
-        updateHint();
         return root;
     }
 
@@ -183,19 +196,17 @@ public class MainActivity extends Activity {
     private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(-1, -2); }
 
     private TextView btn(String label, View.OnClickListener l) {
-        TextView t = txt(GOLD, 13, true);
+        TextView t = txt(GOLD, 14, true);
         t.setText(label); t.setGravity(Gravity.CENTER);
         t.setBackgroundResource(R.drawable.fab_bg);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1f);
-        p.setMargins(2, 0, 2, 0); t.setLayoutParams(p);
         t.setOnClickListener(l);
         return t;
     }
-
-    private void updateHint() {
-        hint.setText(ar()
-                ? "اسحب للتنقل · اضغط للتشغيل · نقرتان للغة"
-                : "Swipe to navigate · Tap to play · Double-tap language");
+    /** Small utility label for the second row of the wide bar. */
+    private TextView tool(String label, View.OnClickListener l) {
+        TextView t = txt(0xFFD8C9A0, 13, true);
+        t.setText(label); t.setPadding(8, 4, 8, 4); t.setOnClickListener(l);
+        return t;
     }
 
     private void show(int i) {
@@ -222,7 +233,7 @@ public class MainActivity extends Activity {
     }
     private void toggleLang() {
         prefs.edit().putString("lang", ar() ? "en" : "ar").apply();
-        updateHint(); show(index); rebuildBar();
+        show(index); rebuildBar();
         Toast.makeText(this, ar() ? "العربية" : "English", Toast.LENGTH_SHORT).show();
     }
     /** Rebuild labels when language changes so no stale bilingual text remains. */
@@ -231,39 +242,90 @@ public class MainActivity extends Activity {
         show(index);
     }
 
-    // ---------- audio: isti'adha -> basmalah -> ayah ----------
+    // ---------- audio: isti'adha (once) -> basmalah -> ayah, preloaded + synced ----------
+    private String url(int surah, int fileNum) {
+        if ("local".equals(prefs.getString("src", "network"))) {
+            String dir = prefs.getString("dir", "");
+            String rel = String.format("%04d/%03d.mp3", surah, fileNum);
+            return dir.isEmpty() ? "" : (dir.startsWith("/") ? "file://" : "") + dir + (dir.endsWith("/") ? "" : "/") + rel;
+        }
+        return String.format(prefs.getString("base", BASE), surah, fileNum);
+    }
+
+    /** Prepare the whole chain off the UI thread so no gap between clips. */
+    private void warm(List<Integer> files, int surah, Runnable onReady) {
+        net.execute(() -> {
+            for (int f : files) {
+                if (warmed.contains(f)) continue;
+                String u = url(surah, f);
+                if (u.isEmpty()) continue;
+                MediaPlayer p = new MediaPlayer();
+                try {
+                    p.setDataSource(u); p.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                    p.prepare(); // blocking, on background thread
+                    synchronized (cache) { cache.put(f, p); warmed.add(f); }
+                } catch (Exception e) { try { p.release(); } catch (Exception ignored) {} }
+            }
+            runOnUiThread(onReady);
+        });
+    }
+
     private void play() {
         if (pool.isEmpty()) return;
-        playing = true; updatePlayBtn();
-        audioQueue.clear();
         QuranData.Ayah a = pool.get(index);
-        if (prefs.getBoolean("isti", true)) audioQueue.add(0);
-        if (a.number == 1 && prefs.getBoolean("bas", true)) audioQueue.add(1);
-        else if (a.number > 1 && prefs.getBoolean("bas", true)) audioQueue.add(1);
-        audioQueue.add(a.number + 1);
-        nextClip();
+        List<Integer> chain = new ArrayList<>();
+        // Isti'adha once per session, then basmalah per surah, then the ayah.
+        if (prefs.getBoolean("bas", true)) chain.add(1);
+        chain.add(a.number + 1);
+        boolean withIsti = prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false);
+        if (withIsti) chain.add(0); // will be moved to front below
+        Collections.sort(chain, (x, y) -> Integer.compare(rank(x), rank(y)));
+        playing = true; updatePlayBtn();
+        syncText(null);
+        warm(chain, a.surah, () -> {
+            if (!playing) return;
+            audioQueue.clear(); audioQueue.addAll(chain);
+            nextClip();
+        });
     }
+    private int rank(int file) { return file == 0 ? 0 : file == 1 ? 1 : 2; }
 
     private void nextClip() {
         if (!playing) return;
         Integer file = audioQueue.poll();
-        if (file == null) { stop(); return; }
+        if (file == null) { finishChain(); return; }
         QuranData.Ayah a = pool.get(index);
-        playClip(a.surah, file, file == 0 ? tr("Isti'adha", "الاستعاذة")
-                : file == 1 ? tr("Basmalah", "البسملة") : tr("Recitation", "التلاوة"));
+        String label = file == 0 ? tr("Isti'adha", "الاستعاذة")
+                : file == 1 ? tr("Basmalah", "البسملة") : tr("Recitation", "التلاوة");
+        playClip(a.surah, file, label);
+    }
+
+    /** Keep the visible ayah in step with the recitation clip. */
+    private void syncText(Integer file) {
+        arabic.setTextColor(file == null || file < 2 ? CREAM : GOLD);
+        now.setText(file == null ? "" : "♪ " + (file == 0 ? tr("Isti'adha", "الاستعاذة")
+                : file == 1 ? tr("Basmalah", "البسملة") : tr("Recitation", "التلاوة")));
+    }
+
+    private void finishChain() {
+        prefs.edit().putBoolean("istiDone", true).apply();
+        boolean auto = prefs.getBoolean("auto", false);
+        if (auto && index + 1 < pool.size()) { step(1); play(); return; }
+        stop();
     }
 
     private void playClip(int surah, int fileNum, String label) {
         stopAudioOnly();
-        playing = true; updatePlayBtn();
-        String src = prefs.getString("src", "network"), url;
-        if ("local".equals(src)) {
-            String dir = prefs.getString("dir", "");
-            String rel = String.format("%04d/%03d.mp3", surah, fileNum);
-            url = dir.isEmpty() ? "" : (dir.startsWith("/") ? "file://" : "") + dir + (dir.endsWith("/") ? "" : "/") + rel;
-        } else url = String.format(prefs.getString("base", BASE), surah, fileNum);
-        if (url.isEmpty()) { Toast.makeText(this, tr("Set the audio source", "حدّد مصدر الصوت"), Toast.LENGTH_LONG).show(); stop(); return; }
-        now.setText("♪ " + label);
+        playing = true; updatePlayBtn(); syncText(fileNum);
+        MediaPlayer cached;
+        synchronized (cache) { cached = cache.get(fileNum); }
+        if (cached != null) {
+            mp = cached;
+            try { mp.seekTo(0); mp.setOnCompletionListener(m -> nextClip()); mp.start(); } catch (Exception e) { nextClip(); }
+            return;
+        }
+        String u = url(surah, fileNum);
+        if (u.isEmpty()) { Toast.makeText(this, tr("Set the audio source", "حدّد مصدر الصوت"), Toast.LENGTH_LONG).show(); stop(); return; }
         mp = new MediaPlayer();
         mp.setOnPreparedListener(m -> { try { m.start(); } catch (Exception ignored) {} });
         mp.setOnCompletionListener(m -> nextClip());
@@ -272,11 +334,18 @@ public class MainActivity extends Activity {
             stop(); return true;
         });
         try {
-            mp.setDataSource(url); mp.setAudioStreamType(AudioManager.STREAM_MUSIC); mp.prepareAsync();
+            mp.setDataSource(u); mp.setAudioStreamType(AudioManager.STREAM_MUSIC); mp.prepareAsync();
         } catch (Exception e) { stop(); Toast.makeText(this, tr("Cannot play", "لا يمكن التشغيل"), Toast.LENGTH_LONG).show(); }
     }
-    private void stopAudioOnly() { if (mp != null) { try { mp.stop(); } catch (Exception ignored) {} mp.release(); mp = null; } now.setText(""); }
-    private void stop() { stopAudioOnly(); playing = false; audioQueue.clear(); updatePlayBtn(); }
+    private void stopAudioOnly() {
+        if (mp != null) {
+            try { mp.setOnCompletionListener(null); if (mp.isPlaying()) mp.stop(); } catch (Exception ignored) {}
+            synchronized (cache) { if (!cache.containsValue(mp)) mp.release(); }
+            mp = null;
+        }
+        now.setText("");
+    }
+    private void stop() { stopAudioOnly(); playing = false; audioQueue.clear(); updatePlayBtn(); syncText(null); }
 
     // ---------- dialogs ----------
     private LinearLayout dialogBox() {
@@ -406,6 +475,14 @@ public class MainActivity extends Activity {
     }
 
     // ---------- settings: language-pure labels ----------
+    /** Shared font-size picker — used by the A± tool and by Settings. */
+    private void fontSizeDialog() {
+        String[] labels = new String[sizes.length];
+        for (int i = 0; i < sizes.length; i++) labels[i] = String.valueOf(sizes[i]);
+        new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle(tr("Text size", "حجم النص"))
+                .setItems(labels, (d, w) -> { prefs.edit().putInt("size", sizes[w]).apply(); show(index); }).show();
+    }
+
     private void settings() {
         LinearLayout box = dialogBox();
         EditText base = new EditText(this);
@@ -419,15 +496,10 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle(tr("Language", "اللغة"))
                     .setItems(new String[]{"العربية", "English"}, (d, w) -> {
                         prefs.edit().putString("lang", w == 0 ? "ar" : "en").apply();
-                        updateHint(); rebuildBar();
+                        rebuildBar();
                     }).show();
         }));
-        box.addView(menu(tr("Text size", "حجم النص") + ": " + prefs.getInt("size", 30), v -> {
-            String[] labels = new String[sizes.length];
-            for (int i = 0; i < sizes.length; i++) labels[i] = String.valueOf(sizes[i]);
-            new AlertDialog.Builder(this, android.R.style.Theme_Holo_Dialog).setTitle(tr("Text size", "حجم النص"))
-                    .setItems(labels, (d, w) -> { prefs.edit().putInt("size", sizes[w]).apply(); show(index); }).show();
-        }));
+        box.addView(menu(tr("Text size", "حجم النص") + ": " + prefs.getInt("size", 30), v -> fontSizeDialog()));
         box.addView(toggle(tr("Isti'adha", "الاستعاذة"), "isti", true));
         box.addView(toggle(tr("Basmalah", "البسملة"), "bas", true));
         box.addView(toggle(tr("Auto-play next ayah", "تشغيل الآية التالية"), "auto", false));
