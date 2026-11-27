@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
     private TextView arabic, ref, now, counter, playBtn;
     private ProgressBar progress;
     private SeekBar scrub;
+    private LinearLayout drawer, handle;
+    private boolean drawerOpen = false;
+    private static final int HANDLE_H = 44, DRAWER_H = 160;
     private final int[] sizes = {18, 22, 26, 30, 36, 44};
     private final Queue<Integer> audioQueue = new ArrayDeque<>();
     private final Set<Integer> warmed = new HashSet<>();
@@ -157,10 +160,11 @@ public class MainActivity extends Activity {
                 settings(); return true;
             }
             LinearLayout bar = barRef[0];
-            if (bar != null && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            if (bar != null) {
                 int[] loc = new int[2]; bar.getLocationOnScreen(loc);
                 float y = e.getRawY();
-                if (y >= loc[1] && y <= loc[1] + bar.getHeight()) return false; // let the bar click
+                // Scrubber lives just above the drawer — ignore gestures in that whole band.
+                if (y >= loc[1] - HANDLE_H - 60) return false;
             }
             return detector.onTouchEvent(e);
         });
@@ -182,11 +186,15 @@ public class MainActivity extends Activity {
         progress.getProgressDrawable().setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN);
         content.addView(now, lp()); content.addView(progress,
                 new LinearLayout.LayoutParams(-1, 6)); content.addView(counter, lp());
-        // Drag the small thumb along the line above the buttons to jump between ayahs.
+        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        // Scrubber sits ABOVE the drawer (bottom margin = handle + drawer height).
         scrub = new SeekBar(this);
         scrub.setMax(pool.size() - 1); scrub.setProgress(index);
         scrub.getProgressDrawable().setColorFilter(0xFF5C7566, android.graphics.PorterDuff.Mode.SRC_IN);
         scrub.getThumb().setColorFilter(GOLD, android.graphics.PorterDuff.Mode.SRC_IN);
+        if (scrub.getThumb() != null) scrub.getThumb().setBounds(0, 0, 36, 36);
+        scrub.setPadding(24, 0, 24, 0);
         scrub.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
                 if (fromUser) show(p);
@@ -194,15 +202,22 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar s) { stop(); }
             @Override public void onStopTrackingTouch(SeekBar s) { }
         });
-        content.addView(scrub, lp()); // sits just above the control bar
-        root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        sp.bottomMargin = HANDLE_H + DRAWER_H + 4;
+        sp.leftMargin = 40; sp.rightMargin = 40;
+        root.addView(scrub, sp);
 
-        // Wide bar (variant ③): three large labeled taps on top, four utilities below.
-        // No usage hints — the labels explain themselves.
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.VERTICAL);
-        bar.setBackgroundColor(0xF20A1A12);
-        bar.setPadding(10, 12, 10, 12);
+        // Slide-up drawer: drag the handle to reveal/hide the controls.
+        drawer = new LinearLayout(this);
+        drawer.setOrientation(LinearLayout.VERTICAL);
+        drawer.setBackgroundColor(0xF20A1A12);
+        handle = new LinearLayout(this);
+        handle.setOrientation(LinearLayout.HORIZONTAL);
+        handle.setGravity(Gravity.CENTER);
+        TextView grip = txt(GOLD, 26, true); grip.setText("━━━━  ⌃  ━━━━");
+        grip.setGravity(Gravity.CENTER); grip.setPadding(0, 2, 0, 2);
+        handle.addView(grip, new LinearLayout.LayoutParams(-1, HANDLE_H));
+        drawer.addView(handle);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (TextView b : new TextView[]{
@@ -212,23 +227,39 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, 52, 1f);
             p.setMargins(3, 0, 3, 0); b.setLayoutParams(p); row.addView(b);
         }
-        bar.addView(row, lp());
+        drawer.addView(row, lp());
         LinearLayout tools = new LinearLayout(this);
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setGravity(Gravity.CENTER);
         for (TextView b : new TextView[]{
-                tool("⌕", v -> search()),
-                tool("☰", v -> surahs()),
-                tool("❝", v -> showTafsir()),
-                tool("A±", v -> fontSizeDialog()),
-                tool(ar() ? "EN" : "ع", v -> toggleLang()),
-                tool("⚙", v -> settings())}) {
+                tool("⌕", v -> search()), tool("☰", v -> surahs()),
+                tool("❝", v -> showTafsir()), tool("A±", v -> fontSizeDialog()),
+                tool(ar() ? "EN" : "ع", v -> toggleLang()), tool("⚙", v -> settings())}) {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
             p.setMargins(10, 8, 10, 0); b.setLayoutParams(p); tools.addView(b);
         }
-        bar.addView(tools, lp());
-        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        barRef[0] = bar;
+        drawer.addView(tools, lp());
+        final FrameLayout.LayoutParams dp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        dp.bottomMargin = 0; // open by default; drag handle up to fold
+        root.addView(drawer, dp);
+        final float[] startY = {0}; final int[] startMargin = {0};
+        handle.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startY[0] = e.getRawY(); startMargin[0] = dp.bottomMargin; return true;
+                case MotionEvent.ACTION_MOVE: {
+                    int m = startMargin[0] + (int) (e.getRawY() - startY[0]);
+                    dp.bottomMargin = Math.max(-DRAWER_H, Math.min(0, m));
+                    drawer.setLayoutParams(dp); return true;
+                }
+                case MotionEvent.ACTION_UP:
+                    drawerOpen = dp.bottomMargin > -DRAWER_H / 2;
+                    dp.bottomMargin = drawerOpen ? 0 : -DRAWER_H;
+                    drawer.setLayoutParams(dp); return true;
+            }
+            return false;
+        });
+        barRef[0] = drawer;
         return root;
     }
 
@@ -321,8 +352,10 @@ public class MainActivity extends Activity {
         // 0 = isti'adha asset, 1 = basmalah asset, N>1 = ayah file N (N = ayah+1).
         // At-Tawbah (9) is the only surah without a basmalah — never say/play it there.
         List<Integer> chain = new ArrayList<>();
-        if (a.surah != 9 && prefs.getBoolean("bas", true)) chain.add(1);
-        chain.add(a.number + 1);
+        // Fatiha ayah 1 IS the basmalah — never double it. Tawbah has none.
+        if (a.surah != 9 && !(a.surah == 1 && a.number == 1)
+                && prefs.getBoolean("bas", true)) chain.add(1);
+        chain.add(a.number + 1);  // file N = ayah N−1 (verified from quran-index.json)
         if (prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false)) chain.add(0, 0);
         audioQueue.clear(); audioQueue.addAll(chain);
         int ayahFile = a.number + 1;
