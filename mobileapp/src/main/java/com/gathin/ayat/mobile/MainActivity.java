@@ -318,9 +318,10 @@ public class MainActivity extends Activity {
         if (pool.isEmpty()) return;
         QuranData.Ayah a = pool.get(index);
         playing = true; updatePlayBtn(); syncText(null);
-        // 0 = isti'adha asset, 1 = basmalah asset, N>1 = ayah file N (N = ayah+1)
+        // 0 = isti'adha asset, 1 = basmalah asset, N>1 = ayah file N (N = ayah+1).
+        // At-Tawbah (9) is the only surah without a basmalah — never say/play it there.
         List<Integer> chain = new ArrayList<>();
-        if (prefs.getBoolean("bas", true)) chain.add(1);
+        if (a.surah != 9 && prefs.getBoolean("bas", true)) chain.add(1);
         chain.add(a.number + 1);
         if (prefs.getBoolean("isti", true) && !prefs.getBoolean("istiDone", false)) chain.add(0, 0);
         audioQueue.clear(); audioQueue.addAll(chain);
@@ -376,7 +377,8 @@ public class MainActivity extends Activity {
 
     private void playClip(int surah, int fileNum, String label) {
         stopAudioOnly();
-        playing = true; updatePlayBtn(); syncText(fileNum);
+        playing = true; updatePlayBtn();
+        syncText(fileNum); // after stopAudioOnly so the ♪ label survives
         mp = new MediaPlayer();
         mp.setOnCompletionListener(m -> nextClip());
         mp.setOnErrorListener((m, w, e) -> {
