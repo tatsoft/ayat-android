@@ -9,7 +9,6 @@ import android.graphics.Typeface;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Bundle;
-import android.os.Handler;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
@@ -24,41 +23,47 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Gesture-first Quran reader for phones: swipe to navigate, tap to play, long-press for search. */
+/** Gesture-first Quran reader: swipe, tap, bottom-sheet surahs, FAB search, tafsir. */
 public class MainActivity extends Activity {
     private static final String PREF = "m";
-    private static final String AUDIO_BASE = "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3";
+    private static final String BASE = "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3";
     private static final String BASMALAH = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ";
+    private static final String TAFSIR_URL = "https://api.alquran.cloud/v1/ayah/%d:%d/ar.waseet";
+    private static final int GOLD = 0xFFE8C87A, CREAM = 0xFFF5F0E1;
 
     private QuranData data;
-    private Map<String, String[]> translations = new HashMap<>();
+    private Map<String, String[]> en = new HashMap<>(), tajweed = new HashMap<>();
     private SharedPreferences prefs;
-    private final Handler handler = new Handler();
+    private final ExecutorService net = Executors.newSingleThreadExecutor();
     private MediaPlayer mp;
     private List<QuranData.Ayah> pool = new ArrayList<>();
     private int index = 0;
     private boolean playing;
-
-    private TextView arabic, ref, now, hint, counter;
+    private TextView arabic, ref, now, hint, counter, tafsir;
     private final int[] sizes = {18, 22, 26, 30, 36, 44};
 
-    // ---------- lifecycle ----------
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences(PREF, MODE_PRIVATE);
         try {
             data = QuranData.load(this);
-            translations = loadTranslations();
+            en = readMap("quran-en.json");
+            tajweed = readMap("quran-tajweed.json");
         } catch (Exception e) {
             Toast.makeText(this, "Quran data failed to load", Toast.LENGTH_LONG).show();
             finish(); return;
@@ -68,10 +73,10 @@ public class MainActivity extends Activity {
         show(0);
     }
 
-    @Override protected void onDestroy() { super.onDestroy(); stop(); }
+    @Override protected void onDestroy() { super.onDestroy(); stop(); net.shutdownNow(); }
 
-    private Map<String, String[]> loadTranslations() throws Exception {
-        InputStream in = getAssets().open("quran-en.json");
+    private Map<String, String[]> readMap(String file) throws Exception {
+        InputStream in = getAssets().open(file);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192]; int n;
         while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
@@ -79,30 +84,28 @@ public class MainActivity extends Activity {
         JSONObject root = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
         Map<String, String[]> map = new HashMap<>();
         for (int s = 1; s <= 114; s++) {
-            org.json.JSONArray arr = root.getJSONArray(String.valueOf(s));
-            String[] ayahs = new String[arr.length()];
-            for (int i = 0; i < arr.length(); i++) ayahs[i] = arr.getString(i);
-            map.put(String.valueOf(s), ayahs);
+            JSONArray a = root.getJSONArray(String.valueOf(s));
+            String[] v = new String[a.length()];
+            for (int i = 0; i < a.length(); i++) v[i] = a.getString(i);
+            map.put(String.valueOf(s), v);
         }
         return map;
     }
 
     // ---------- UI ----------
-    /** Intercepts every touch so gestures never get swallowed by child views. */
+    /** Full-screen interceptor: gestures work even over the ScrollView. */
     private class GestureRoot extends FrameLayout {
-        private final GestureDetector detector;
-        GestureRoot(Context c, GestureDetector d) { super(c); detector = d; setBackgroundColor(Color.rgb(9, 27, 20)); }
-        @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return true; }
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (ev.getPointerCount() == 2 && ev.getAction() == MotionEvent.ACTION_DOWN) { MainActivity.this.settings(); return true; }
-            return detector.onTouchEvent(ev);
+        private final GestureDetector d;
+        GestureRoot(Context c, GestureDetector d) { super(c); this.d = d; }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) { return true; }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getPointerCount() == 2 && e.getAction() == MotionEvent.ACTION_DOWN) { settings(); return true; }
+            return d.onTouchEvent(e);
         }
     }
 
     private View buildUi() {
-        final int gold = Color.parseColor("#E8C87A");
-        // Gestures: swipe left/right = next/previous, tap = play/pause, long press = search,
-        // two-finger tap = settings, double tap = language toggle.
+        final int gold = GOLD;
         GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onSingleTapConfirmed(MotionEvent e) { toggle(); return true; }
             @Override public boolean onDoubleTap(MotionEvent e) { toggleLang(); return true; }
@@ -113,58 +116,76 @@ public class MainActivity extends Activity {
             }
         });
 
+        // Content with subtle repeating Islamic pattern background.
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
+        content.setBackgroundResource(R.drawable.bg_app);
 
-        ref = new TextView(this);
-        ref.setTextColor(gold); ref.setTextSize(14); ref.setGravity(Gravity.CENTER);
-        ref.setPadding(0, 28, 0, 6);
-        ref.setTypeface(Typeface.DEFAULT_BOLD);
+        ref = txt(gold, 14, true); ref.setGravity(Gravity.CENTER); ref.setPadding(0, 24, 0, 4);
+        arabic = txt(CREAM, 30, false); arabic.setGravity(Gravity.CENTER);
+        arabic.setLineSpacing(14, 1.6f); arabic.setPadding(48, 24, 48, 24);
 
-        arabic = new TextView(this);
-        arabic.setTextColor(Color.parseColor("#F5F0E1"));
-        arabic.setGravity(Gravity.CENTER);
-        arabic.setLineSpacing(12, 1.5f);
-        arabic.setPadding(44, 32, 44, 32);
+        tafsir = txt(0xFFB9CDBD, 14, false); tafsir.setPadding(48, 8, 48, 16);
+        tafsir.setLineSpacing(6, 1.35f);
+        tafsir.setVisibility(View.GONE);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.addView(arabic, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout middle = new LinearLayout(this);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.addView(arabic, lp()); middle.addView(tafsir, lp());
+        scroll.addView(middle, new ScrollView.LayoutParams(-1, -2));
 
-        now = new TextView(this);
-        now.setTextColor(gold); now.setTextSize(13); now.setGravity(Gravity.CENTER);
-        now.setPadding(0, 8, 0, 4);
-
-        counter = new TextView(this);
-        counter.setTextColor(Color.parseColor("#668B76")); counter.setTextSize(12); counter.setGravity(Gravity.CENTER);
-
-        hint = new TextView(this);
-        hint.setTextColor(Color.parseColor("#55705F")); hint.setTextSize(12);
-        hint.setGravity(Gravity.CENTER); hint.setPadding(0, 30, 0, 16);
+        now = txt(gold, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
+        counter = txt(0xFF668B76, 12, false); counter.setGravity(Gravity.CENTER);
+        hint = txt(0xFF55705F, 11, false); hint.setGravity(Gravity.CENTER); hint.setPadding(0, 12, 0, 8);
         updateHint();
 
         content.addView(ref, lp());
         content.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         content.addView(now, lp()); content.addView(counter, lp()); content.addView(hint, lp());
 
-        GestureRoot root = new GestureRoot(this, gd);
+        // Floating buttons overlay (search + surahs + tafsir), outside gesture interception.
+        FrameLayout root = new GestureRoot(this, gd);
         root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout fabCol = new LinearLayout(this);
+        fabCol.setOrientation(LinearLayout.VERTICAL);
+        fabCol.setGravity(Gravity.BOTTOM | Gravity.END);
+        int m = 40;
+        fabCol.setPadding(0, 0, m, m + 40);
+        fabCol.addView(fab("⌕", v -> search()));       // floating search
+        fabCol.addView(fab("☰", v -> surahs()));       // surah list bottom sheet
+        fabCol.addView(fab("❔", v -> showTafsir()));   // tafsir
+        root.addView(fabCol, new FrameLayout.LayoutParams(-2, -1,
+                Gravity.BOTTOM | Gravity.END));
         return root;
     }
 
-    private LinearLayout.LayoutParams lp() {
-        return new LinearLayout.LayoutParams(-1, -2);
+    private TextView txt(int color, float size, boolean bold) {
+        TextView t = new TextView(this);
+        t.setTextColor(color); t.setTextSize(size);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams lp() { return new LinearLayout.LayoutParams(-1, -2); }
+
+    private TextView fab(String label, View.OnClickListener l) {
+        TextView t = txt(GOLD, 26, true);
+        t.setText(label); t.setGravity(Gravity.CENTER);
+        t.setBackground(getResources().getDrawable(R.drawable.fab_bg));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(120, 120);
+        p.topMargin = 24;
+        t.setLayoutParams(p);
+        t.setOnClickListener(l);
+        return t;
     }
 
     private void updateHint() {
         boolean ar = "ar".equals(prefs.getString("lang", "ar"));
         hint.setText(ar
-                ? "اسحب للتنقل · اضغط للتشغيل · ضغط مطول للبحث · نقرتان للغة · إصبعان للإعدادات"
-                : "Swipe to navigate · Tap to play · Long-press to search · Double-tap for language · Two fingers for settings");
-    }
-
-    private String langName(QuranData.Surah s, boolean ar) {
-        return ar ? s.name : s.english;
+                ? "اسحب · اضغط للتشغيل · نقرتان للغة · إصبعان للإعدادات"
+                : "Swipe · Tap to play · Double-tap language · Two fingers settings");
     }
 
     private void show(int i) {
@@ -173,24 +194,26 @@ public class MainActivity extends Activity {
         QuranData.Ayah a = pool.get(index);
         QuranData.Surah s = data.surahs.get(a.surah - 1);
         boolean ar = "ar".equals(prefs.getString("lang", "ar"));
-        String label = langName(s, ar) + "  " + a.surah + ":" + a.number;
-        ref.setText(label);
+        ref.setText((ar ? s.name : s.english) + "  " + a.surah + ":" + a.number);
 
-        // ONE text block only: Arabic in Arabic mode; English translation in English mode.
         String text;
         if (ar) {
-            text = a.text;
+            String[] t = tajweed.get(String.valueOf(a.surah));
+            text = (t != null && a.number - 1 < t.length) ? t[a.number - 1] : a.text;
         } else {
-            String[] t = translations.get(String.valueOf(a.surah));
+            String[] t = en.get(String.valueOf(a.surah));
             text = (t != null && a.number - 1 < t.length) ? t[a.number - 1] : a.text;
         }
         arabic.setText(text);
         arabic.setTextSize(prefs.getInt("size", 30));
         counter.setText((index + 1) + " / " + pool.size());
         now.setText("");
+        tafsir.setVisibility(View.GONE);
+        tafsir.setText("");
     }
 
     private void step(int d) { stop(); show(index + d); }
+    private void toggle() { if (playing) stop(); else play(); }
 
     private void toggleLang() {
         String next = "ar".equals(prefs.getString("lang", "ar")) ? "en" : "ar";
@@ -200,8 +223,6 @@ public class MainActivity extends Activity {
     }
 
     // ---------- AUDIO ----------
-    private void toggle() { if (playing) stop(); else play(); }
-
     private void play() {
         if (pool.isEmpty()) return;
         QuranData.Ayah a = pool.get(index);
@@ -218,11 +239,9 @@ public class MainActivity extends Activity {
             String dir = prefs.getString("dir", "");
             String rel = String.format("%04d/%03d.mp3", surah, fileNum);
             url = dir.isEmpty() ? "" : (dir.startsWith("/") ? "file://" : "") + dir + (dir.endsWith("/") ? "" : "/") + rel;
-        } else {
-            url = String.format(prefs.getString("base", AUDIO_BASE), surah, fileNum);
-        }
+        } else url = String.format(prefs.getString("base", BASE), surah, fileNum);
         if (url.isEmpty()) { Toast.makeText(this, "Set audio folder in settings", Toast.LENGTH_LONG).show(); playing = false; return; }
-        now.setText("♪ " + (intro != null ? intro : url));
+        now.setText("♪ " + (intro != null ? intro : "playing…"));
         mp = new MediaPlayer();
         mp.setOnPreparedListener(m -> { try { m.start(); } catch (Exception ignored) {} });
         mp.setOnCompletionListener(m -> {
@@ -232,9 +251,7 @@ public class MainActivity extends Activity {
         });
         mp.setOnErrorListener((m, w, e) -> { stop(); Toast.makeText(this, "Audio failed", Toast.LENGTH_SHORT).show(); return true; });
         try {
-            mp.setDataSource(url);
-            mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            mp.prepareAsync();
+            mp.setDataSource(url); mp.setAudioStreamType(AudioManager.STREAM_MUSIC); mp.prepareAsync();
         } catch (Exception e) { stop(); Toast.makeText(this, "Cannot play: " + e.getMessage(), Toast.LENGTH_SHORT).show(); }
     }
 
@@ -242,18 +259,74 @@ public class MainActivity extends Activity {
         if (mp != null) { try { mp.stop(); } catch (Exception ignored) {} mp.release(); mp = null; }
         playing = false;
         if (now != null) now.setText("");
-        handler.removeCallbacksAndMessages(null);
+    }
+
+    // ---------- SURAH BOTTOM SHEET ----------
+    private void surahs() {
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(32, 24, 32, 24);
+        TextView title = txt(GOLD, 18, true);
+        title.setText("📖 اختر سورة / Choose Surah"); title.setPadding(0, 0, 0, 16);
+        box.addView(title, lp());
+        final AlertDialog[] holder = new AlertDialog[1];
+        ScrollView sc = new ScrollView(this);
+        LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+        for (final QuranData.Surah s : data.surahs) {
+            TextView row = txt(CREAM, 16, false);
+            row.setText(s.number + ". " + s.name + " — " + s.english);
+            row.setPadding(12, 20, 12, 20);
+            row.setOnClickListener(v -> {
+                for (QuranData.Ayah a : data.all) if (a.surah == s.number) {
+                    pool = new ArrayList<>(data.all); show(pool.indexOf(a)); break;
+                }
+                holder[0].dismiss();
+            });
+            list.addView(row, lp());
+        }
+        sc.addView(list, new ScrollView.LayoutParams(-1, -2));
+        box.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
+        holder[0] = new AlertDialog.Builder(this).setTitle("Surahs").setView(box)
+                .setNegativeButton("Close", null).create();
+        holder[0].show();
+    }
+
+    // ---------- TAFSIR ----------
+    private void showTafsir() {
+        QuranData.Ayah a = pool.get(index);
+        tafsir.setVisibility(View.VISIBLE);
+        tafsir.setText("…جارٍ تحميل التفسير");
+        net.execute(() -> {
+            String result = fetchTafsir(a.surah, a.number);
+            runOnUiThread(() -> {
+                tafsir.setText(result == null ? "التفسير غير متاح حالياً (يتطلب اتصالاً بالإنترنت)"
+                        : "📖 التفسير الوسيط (غير شيعي — مصدر: alquran.cloud):\n" + result);
+            });
+        });
+    }
+
+    private String fetchTafsir(int surah, int ayah) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(String.format(TAFSIR_URL, surah, ayah)).openConnection();
+            c.setConnectTimeout(9000); c.setReadTimeout(9000);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            InputStream in = c.getInputStream();
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            JSONObject j = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
+            String t = j.getJSONObject("data").getString("text").trim();
+            // keep readable excerpt
+            return t.length() > 900 ? t.substring(0, 900) + "…" : t;
+        } catch (Exception e) { return null; }
     }
 
     // ---------- SEARCH ----------
     private void search() {
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 32, 40, 32);
-        EditText field = new EditText(this);
-        field.setHint("ابحث / Search…"); field.setTextSize(18);
+        EditText field = new EditText(this); field.setHint("ابحث / Search…"); field.setTextSize(18);
         final AlertDialog[] holder = new AlertDialog[1];
         LinearLayout res = new LinearLayout(this); res.setOrientation(LinearLayout.VERTICAL);
-        ScrollView sc = new ScrollView(this); sc.addView(res);
         field.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -261,25 +334,18 @@ public class MainActivity extends Activity {
                 res.removeAllViews();
                 String q = s.toString().trim();
                 if (q.isEmpty()) return;
-                List<QuranData.Ayah> hits = q.matches("[\\u0600-\\u06FF]+")
-                        ? data.search(q) : searchEn(q);
+                List<QuranData.Ayah> hits = q.matches("[\\u0600-\\u06FF]+") ? data.search(q) : searchEn(q);
                 for (QuranData.Ayah a : hits.subList(0, Math.min(hits.size(), 100))) {
-                    TextView row = new TextView(MainActivity.this);
-                    row.setTextColor(Color.parseColor("#E8C87A")); row.setTextSize(15);
+                    TextView row = txt(GOLD, 15, false);
                     row.setPadding(8, 18, 8, 18);
                     row.setText(data.surahs.get(a.surah - 1).name + " " + a.surah + ":" + a.number);
                     row.setOnClickListener(v -> { pool = new ArrayList<>(hits); show(hits.indexOf(a)); holder[0].dismiss(); });
-                    res.addView(row);
+                    res.addView(row, lp());
                 }
-                if (hits.isEmpty()) {
-                    TextView t = new TextView(MainActivity.this);
-                    t.setTextColor(Color.parseColor("#9FB5A8"));
-                    t.setText("لا نتائج / No results");
-                    res.addView(t);
-                }
+                if (hits.isEmpty()) { TextView t = txt(0xFF9FB5A8, 14, false); t.setText("لا نتائج / No results"); res.addView(t, lp()); }
             }
         });
-        box.addView(field, lp()); box.addView(sc, lp());
+        box.addView(field, lp()); ScrollView sc = new ScrollView(this); sc.addView(res); box.addView(sc, lp());
         holder[0] = new AlertDialog.Builder(this).setTitle("Search").setView(box)
                 .setNegativeButton("Close", null).create();
         holder[0].show();
@@ -289,7 +355,7 @@ public class MainActivity extends Activity {
         List<QuranData.Ayah> out = new ArrayList<>();
         String q = query.toLowerCase();
         for (QuranData.Ayah a : data.all) {
-            String[] t = translations.get(String.valueOf(a.surah));
+            String[] t = en.get(String.valueOf(a.surah));
             if (t != null && a.number - 1 < t.length && t[a.number - 1].toLowerCase().contains(q)) out.add(a);
         }
         return out;
@@ -299,20 +365,16 @@ public class MainActivity extends Activity {
     private void settings() {
         LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(40, 32, 40, 32);
-        boolean ar = "ar".equals(prefs.getString("lang", "ar"));
-
-        EditText base = new EditText(this); base.setText(prefs.getString("base", AUDIO_BASE)); base.setTextSize(12);
+        EditText base = new EditText(this); base.setText(prefs.getString("base", BASE)); base.setTextSize(12);
         EditText dir = new EditText(this); dir.setText(prefs.getString("dir", "")); dir.setHint("/storage/usb/…"); dir.setTextSize(12);
         box.addView(label("Audio URL / رابط الصوت")); box.addView(base, lp());
         box.addView(label("Local folder / مجلد محلي")); box.addView(dir, lp());
-
-        String[] langs = {"العربية", "English"};
-        box.addView(menu("Language / اللغة: " + (ar ? "العربية" : "English"), v ->
-                new AlertDialog.Builder(this).setTitle("Language").setItems(langs, (d, w) -> {
-                    prefs.edit().putString("lang", w == 0 ? "ar" : "en").apply();
-                    updateHint(); show(index); settings();
-                }).show()));
-
+        boolean ar = "ar".equals(prefs.getString("lang", "ar"));
+        box.addView(menu("Language / اللغة: " + (ar ? "العربية" : "English"), v -> {
+            new AlertDialog.Builder(this).setTitle("Language").setItems(new String[]{"العربية", "English"}, (d, w) -> {
+                prefs.edit().putString("lang", w == 0 ? "ar" : "en").apply(); updateHint(); show(index); settings();
+            }).show();
+        }));
         box.addView(menu("Text size / حجم النص: " + prefs.getInt("size", 30), v -> {
             String[] labels = new String[sizes.length];
             for (int i = 0; i < sizes.length; i++) labels[i] = String.valueOf(sizes[i]);
@@ -320,10 +382,8 @@ public class MainActivity extends Activity {
                 prefs.edit().putInt("size", sizes[w]).apply(); show(index); settings();
             }).show();
         }));
-
         box.addView(toggle("Basmalah / البسملة", "bas", true));
         box.addView(toggle("Auto-play / تشغيل تلقائي", "auto", false));
-
         new AlertDialog.Builder(this).setTitle("Settings / الإعدادات").setView(box)
                 .setPositiveButton("Save / حفظ", (d, w) -> prefs.edit()
                         .putString("base", base.getText().toString().trim())
@@ -332,22 +392,14 @@ public class MainActivity extends Activity {
     }
 
     private TextView label(String s) {
-        TextView t = new TextView(this);
-        t.setTextColor(Color.parseColor("#9FB5A8")); t.setTextSize(13);
-        t.setPadding(0, 16, 0, 4); t.setText(s); return t;
+        TextView t = txt(0xFF9FB5A8, 13, false); t.setPadding(0, 16, 0, 4); t.setText(s); return t;
     }
-
     private TextView menu(String text, View.OnClickListener l) {
-        TextView t = new TextView(this);
-        t.setTextColor(Color.parseColor("#E8C87A")); t.setTextSize(15);
-        t.setPadding(8, 20, 8, 20); t.setText(text); t.setOnClickListener(l); return t;
+        TextView t = txt(GOLD, 15, false); t.setPadding(8, 20, 8, 20); t.setText(text); t.setOnClickListener(l); return t;
     }
-
     private TextView toggle(String text, String key, boolean def) {
-        TextView t = new TextView(this);
+        TextView t = txt(GOLD, 15, false); t.setPadding(8, 20, 8, 20);
         boolean on = prefs.getBoolean(key, def);
-        t.setTextColor(Color.parseColor("#E8C87A")); t.setTextSize(15);
-        t.setPadding(8, 20, 8, 20);
         t.setText((on ? "☑ " : "☐ ") + text);
         t.setOnClickListener(v -> {
             boolean nv = !prefs.getBoolean(key, def);
