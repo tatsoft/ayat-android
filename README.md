@@ -16,5 +16,8 @@ self-hosted `quran-audio` server.
 ```
 APK: `app/build/outputs/apk/release/app-release.apk`
 
+## Local tafsir
+See [docs/LOCAL_TAFSIR.md](docs/LOCAL_TAFSIR.md) for the offline Al-Amthal index, generation scripts and push instructions.
+
 ## Audio server
 Default: `http://192.168.3.41:8100/ayatq/%04d/%03d.mp3` (see companion `quran-audio-web` repo).
