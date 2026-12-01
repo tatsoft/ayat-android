@@ -199,16 +199,37 @@ public class MainActivity extends Activity {
         arabic.setLineSpacing(14, 1.6f); arabic.setPadding(40, 24, 40, 24);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true); // center short ayahs, scroll long ones
-        // Full gesture to the shared detector; root never sees it. One swipe -> one onFling.
+        // Vertical drags scroll the ayah; horizontal swipes still change ayah.
+        final float[] sx = new float[1], sy = new float[1];
+        final boolean[] deciding = {false}, vertical = {false};
         scroll.setOnTouchListener((v, e) -> {
             scale.onTouchEvent(e);
             if (scale.isInProgress()) return true;
-            // Feed the full gesture to the detector; return true so root does not
-            // see the same event again (one swipe -> exactly one onFling).
-            detector.onTouchEvent(e);
-            return true;
+            int act = e.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                sx[0] = e.getX(); sy[0] = e.getY();
+                deciding[0] = true; vertical[0] = false;
+                detector.onTouchEvent(e);
+                return false; // let ScrollView keep the option to scroll
+            }
+            boolean consume = false;
+            if (deciding[0] && act == MotionEvent.ACTION_MOVE) {
+                float dx = e.getX() - sx[0], dy = e.getY() - sy[0];
+                if (Math.abs(dx) > 12f && Math.abs(dx) > Math.abs(dy)) {
+                    deciding[0] = false; consume = true; // horizontal page swipe
+                } else if (Math.abs(dy) > 12f && Math.abs(dy) > Math.abs(dx)) {
+                    deciding[0] = false; vertical[0] = true; // vertical text scroll
+                    MotionEvent cancel = MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    detector.onTouchEvent(cancel); // abort tap/fling tracking
+                    cancel.recycle();
+                }
+            }
+            if (!vertical[0]) detector.onTouchEvent(e);
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) deciding[0] = false;
+            return consume;
         });
-        scroll.addView(arabic, new ScrollView.LayoutParams(-1, -1));
+        scroll.addView(arabic, new ScrollView.LayoutParams(-1, -2));
         now = txt(GOLD, 13, false); now.setGravity(Gravity.CENTER); now.setPadding(0, 6, 0, 2);
         counter = txt(0xFF9FB5A8, 12, false); counter.setGravity(Gravity.CENTER);
         content.addView(ref, lp());
@@ -797,6 +818,14 @@ public class MainActivity extends Activity {
             if (hits.isEmpty()) return;
             matchNo[0]++; render.run();
             Toast.makeText(this, n(matchNo[0] + 1) + " / " + n(hits.size()), Toast.LENGTH_SHORT).show();
+        });
+        // Keep the two navigation keys square and exactly as tall as the search box.
+        field.post(() -> {
+            int side = field.getHeight();
+            if (side <= 0) side = (int) (30 * getResources().getDisplayMetrics().density);
+            LinearLayout.LayoutParams sq = new LinearLayout.LayoutParams(side, side);
+            prev.setLayoutParams(sq);
+            next.setLayoutParams(sq);
         });
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
