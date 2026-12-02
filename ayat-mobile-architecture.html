@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ayat Mobile — Architecture Diagram</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'JetBrains Mono', monospace;
+      background: #020617;
+      min-height: 100vh;
+      padding: 2rem;
+      color: white;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-row { display: flex; align-items: center; gap: 1rem; margin-bottom: 0.5rem; }
+    .pulse-dot {
+      width: 12px; height: 12px; background: #22d3ee; border-radius: 50%;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em; }
+    .subtitle { color: #94a3b8; font-size: 0.875rem; margin-left: 1.75rem; }
+    .diagram-container {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 1rem;
+      border: 1px solid #1e293b;
+      padding: 1.5rem;
+      overflow-x: auto;
+    }
+    svg { width: 100%; min-width: 900px; display: block; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+      margin-top: 2rem;
+    }
+    .card {
+      background: rgba(15, 23, 42, 0.5);
+      border-radius: 0.75rem;
+      border: 1px solid #1e293b;
+      padding: 1.25rem;
+    }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+    .card-dot { width: 8px; height: 8px; border-radius: 50%; }
+    .card-dot.cyan { background: #22d3ee; }
+    .card-dot.emerald { background: #34d399; }
+    .card-dot.violet { background: #a78bfa; }
+    .card-dot.amber { background: #fbbf24; }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card ul { list-style: none; color: #94a3b8; font-size: 0.75rem; }
+    .card li { margin-bottom: 0.375rem; }
+    .footer { text-align: center; margin-top: 1.5rem; color: #475569; font-size: 0.75rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="header-row">
+        <div class="pulse-dot"></div>
+        <h1>Ayat Mobile — Architecture</h1>
+      </div>
+      <p class="subtitle">Gesture-first Quran reader · offline text + optional LAN recitation + online tafsir</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 590" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ah-slate" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8" />
+          </marker>
+          <marker id="ah-cyan" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#22d3ee" />
+          </marker>
+          <marker id="ah-emerald" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#34d399" />
+          </marker>
+          <marker id="ah-violet" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#a78bfa" />
+          </marker>
+          <marker id="ah-amber" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="#fbbf24" />
+          </marker>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="0.5" />
+          </pattern>
+        </defs>
+
+        <rect width="100%" height="100%" fill="url(#grid)" />
+
+        <!-- App-process boundary -->
+        <rect x="160" y="40" width="920" height="450" rx="12" fill="rgba(251,191,36,0.05)" stroke="#fbbf24" stroke-width="1" stroke-dasharray="8,4" />
+        <text x="172" y="58" fill="#fbbf24" font-size="10" font-weight="600">Android app process · com.gathin.ayat.mobile · minSdk 24 / target 34 · Java 17</text>
+
+        <!-- FLOWS (drawn early, behind component boxes) -->
+        <!-- user gestures into the Activity -->
+        <path d="M 140 325 L 140 135 L 193 135" fill="none" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#ah-slate)" />
+        <text x="146" y="250" fill="#94a3b8" font-size="8">touch input</text>
+
+        <!-- Activity -> UI -->
+        <line x1="295" y1="175" x2="295" y2="206" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#ah-cyan)" />
+        <!-- gesture layer -> UI -->
+        <line x1="255" y1="358" x2="255" y2="337" stroke="#22d3ee" stroke-width="1.5" marker-end="url(#ah-cyan)" />
+
+        <!-- Activity -> data model -->
+        <line x1="395" y1="135" x2="443" y2="135" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-violet)" />
+        <text x="419" y="129" fill="#94a3b8" font-size="8" text-anchor="middle">load</text>
+        <!-- data model -> bundled assets -->
+        <line x1="540" y1="175" x2="540" y2="206" stroke="#a78bfa" stroke-width="1.5" marker-end="url(#ah-violet)" />
+
+        <!-- Activity -> audio chain (routed through the gap above row 2) -->
+        <path d="M 395 155 L 425 155 L 425 190 L 785 190 L 785 206" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)" />
+        <text x="610" y="185" fill="#34d399" font-size="8" text-anchor="middle">play() / show(i)</text>
+
+        <!-- preferences -> Activity (state restore) -->
+        <path d="M 445 385 L 430 385 L 430 75 L 295 75 L 295 93" fill="none" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#ah-violet)" />
+        <text x="360" y="88" fill="#a78bfa" font-size="8" text-anchor="middle">prefs state</text>
+
+        <!-- audio chain -> sync ticker -->
+        <line x1="785" y1="335" x2="785" y2="356" stroke="#34d399" stroke-width="1.5" marker-end="url(#ah-emerald)" />
+        <text x="795" y="350" fill="#94a3b8" font-size="8">timings</text>
+
+        <!-- audio chain -> remote audio server -->
+        <line x1="880" y1="240" x2="926" y2="140" stroke="#fbbf24" stroke-width="1.5" marker-end="url(#ah-amber)" />
+        <text x="905" y="178" fill="#fbbf24" font-size="8">HTTP GET</text>
+        <!-- audio chain -> local folder -->
+        <line x1="880" y1="300" x2="926" y2="382" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#ah-slate)" />
+        <text x="897" y="344" fill="#94a3b8" font-size="8">file://</text>
+
+        <!-- UI dialog -> online tafsir (routed below all boxes, outside the content rows) -->
+        <path d="M 395 300 L 420 300 L 420 470 L 1072 470 L 1072 250 L 1062 250" fill="none" stroke="#fbbf24" stroke-width="1.5" stroke-dasharray="5,5" marker-end="url(#ah-amber)" />
+        <text x="740" y="464" fill="#fbbf24" font-size="8" text-anchor="middle">fetchAmthal() · async HTTP</text>
+
+        <!-- COMPONENTS: opaque backing rect first, translucent styled rect on top -->
+
+        <!-- User (external input) -->
+        <rect x="20" y="290" width="120" height="70" rx="6" fill="#0f172a" />
+        <rect x="20" y="290" width="120" height="70" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5" />
+        <text x="80" y="320" fill="white" font-size="12" font-weight="600" text-anchor="middle">User</text>
+        <text x="80" y="338" fill="#94a3b8" font-size="8" text-anchor="middle">tap · swipe · hold</text>
+
+        <!-- MainActivity (controller) -->
+        <rect x="195" y="95" width="200" height="80" rx="6" fill="#0f172a" />
+        <rect x="195" y="95" width="200" height="80" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5" />
+        <text x="295" y="120" fill="white" font-size="12" font-weight="600" text-anchor="middle">MainActivity</text>
+        <text x="295" y="138" fill="#94a3b8" font-size="9" text-anchor="middle">single Activity · portrait</text>
+        <text x="295" y="153" fill="#94a3b8" font-size="9" text-anchor="middle">GestureDetector + Handler</text>
+
+        <!-- Reader UI -->
+        <rect x="195" y="210" width="200" height="125" rx="6" fill="#0f172a" />
+        <rect x="195" y="210" width="200" height="125" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5" />
+        <text x="295" y="234" fill="white" font-size="12" font-weight="600" text-anchor="middle">Reader UI (programmatic)</text>
+        <text x="295" y="253" fill="#94a3b8" font-size="9" text-anchor="middle">ScrollView · ayah text</text>
+        <text x="295" y="269" fill="#94a3b8" font-size="9" text-anchor="middle">SeekBar · full-Quran scrub</text>
+        <text x="295" y="285" fill="#94a3b8" font-size="9" text-anchor="middle">slide-up control drawer</text>
+        <text x="295" y="301" fill="#94a3b8" font-size="9" text-anchor="middle">dialogs: surah / search / tafsir</text>
+        <text x="295" y="317" fill="#22d3ee" font-size="8" text-anchor="middle">A± · EN/ع · settings</text>
+
+        <!-- Gesture layer -->
+        <rect x="195" y="360" width="200" height="55" rx="6" fill="#0f172a" />
+        <rect x="195" y="360" width="200" height="55" rx="6" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1.5" />
+        <text x="295" y="382" fill="white" font-size="11" font-weight="600" text-anchor="middle">Gesture layer</text>
+        <text x="295" y="399" fill="#94a3b8" font-size="8" text-anchor="middle">tap · double-tap · long-press · fling · 2-finger</text>
+
+        <!-- QuranData -->
+        <rect x="445" y="95" width="190" height="80" rx="6" fill="#0f172a" />
+        <rect x="445" y="95" width="190" height="80" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5" />
+        <text x="540" y="120" fill="white" font-size="12" font-weight="600" text-anchor="middle">QuranData.java</text>
+        <text x="540" y="138" fill="#94a3b8" font-size="9" text-anchor="middle">114 surahs · juz map</text>
+        <text x="540" y="153" fill="#94a3b8" font-size="9" text-anchor="middle">diacritic-free Arabic search</text>
+
+        <!-- Bundled assets -->
+        <rect x="445" y="210" width="190" height="125" rx="6" fill="#0f172a" />
+        <rect x="445" y="210" width="190" height="125" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5" />
+        <text x="540" y="234" fill="white" font-size="12" font-weight="600" text-anchor="middle">assets/ · 4.7 MB offline</text>
+        <text x="540" y="253" fill="#94a3b8" font-size="9" text-anchor="middle">quran.json (2.1M)</text>
+        <text x="540" y="269" fill="#94a3b8" font-size="9" text-anchor="middle">quran-en.json (1.1M)</text>
+        <text x="540" y="285" fill="#94a3b8" font-size="9" text-anchor="middle">quran-tajweed.json (1.4M)</text>
+        <text x="540" y="301" fill="#94a3b8" font-size="9" text-anchor="middle">audio-timings.json (95K)</text>
+        <text x="540" y="318" fill="#a78bfa" font-size="8" text-anchor="middle">istiadha.mp3 · basmalah.mp3</text>
+
+        <!-- SharedPreferences -->
+        <rect x="445" y="360" width="190" height="55" rx="6" fill="#0f172a" />
+        <rect x="445" y="360" width="190" height="55" rx="6" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1.5" />
+        <text x="540" y="382" fill="white" font-size="11" font-weight="600" text-anchor="middle">SharedPreferences "m"</text>
+        <text x="540" y="399" fill="#94a3b8" font-size="8" text-anchor="middle">lang · size · src · isti/bas/auto</text>
+
+        <!-- Audio chain -->
+        <rect x="690" y="210" width="190" height="125" rx="6" fill="#0f172a" />
+        <rect x="690" y="210" width="190" height="125" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5" />
+        <text x="785" y="234" fill="white" font-size="12" font-weight="600" text-anchor="middle">Audio chain</text>
+        <text x="785" y="253" fill="#94a3b8" font-size="9" text-anchor="middle">isti'adha → basmalah → ayah</text>
+        <text x="785" y="269" fill="#94a3b8" font-size="9" text-anchor="middle">MediaPlayer cache + queue</text>
+        <text x="785" y="285" fill="#94a3b8" font-size="9" text-anchor="middle">ExecutorService(4) warm-up</text>
+        <text x="785" y="302" fill="#94a3b8" font-size="9" text-anchor="middle">raw/ mp3 for first two clips</text>
+        <text x="785" y="318" fill="#34d399" font-size="7" text-anchor="middle">Tawbah: no basmalah · Fatiha: no repeat</text>
+
+        <!-- Sync ticker -->
+        <rect x="690" y="360" width="190" height="55" rx="6" fill="#0f172a" />
+        <rect x="690" y="360" width="190" height="55" rx="6" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1.5" />
+        <text x="785" y="382" fill="white" font-size="11" font-weight="600" text-anchor="middle">Handler ticker</text>
+        <text x="785" y="399" fill="#94a3b8" font-size="8" text-anchor="middle">100 ms highlight + progress sync</text>
+
+        <!-- Remote audio server -->
+        <rect x="930" y="95" width="130" height="80" rx="6" fill="#0f172a" />
+        <rect x="930" y="95" width="130" height="80" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5" />
+        <text x="995" y="120" fill="white" font-size="11" font-weight="600" text-anchor="middle">Audio server</text>
+        <text x="995" y="138" fill="#94a3b8" font-size="8" text-anchor="middle">192.168.3.41:8100</text>
+        <text x="995" y="153" fill="#fbbf24" font-size="8" text-anchor="middle">/ayatq/%04d/%03d.mp3</text>
+
+        <!-- Online tafsir -->
+        <rect x="930" y="210" width="130" height="80" rx="6" fill="#0f172a" />
+        <rect x="930" y="210" width="130" height="80" rx="6" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1.5" />
+        <text x="995" y="235" fill="white" font-size="11" font-weight="600" text-anchor="middle">Tafsir source</text>
+        <text x="995" y="253" fill="#94a3b8" font-size="8" text-anchor="middle">quran.inoor.ir</text>
+        <text x="995" y="269" fill="#94a3b8" font-size="8" text-anchor="middle">Al-Amthal — Shirazi</text>
+        <text x="995" y="283" fill="#fbbf24" font-size="7" text-anchor="middle">Nuxt JSON payload scrape</text>
+
+        <!-- Local file source -->
+        <rect x="930" y="360" width="130" height="55" rx="6" fill="#0f172a" />
+        <rect x="930" y="360" width="130" height="55" rx="6" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1.5" />
+        <text x="995" y="382" fill="white" font-size="11" font-weight="600" text-anchor="middle">Local MP3 folder</text>
+        <text x="995" y="399" fill="#94a3b8" font-size="8" text-anchor="middle">user-picked dir · no network</text>
+
+        <!-- LEGEND (outside the app-process boundary, which ends at y=490) -->
+        <text x="180" y="518" fill="white" font-size="10" font-weight="600">Legend</text>
+
+        <rect x="180" y="530" width="16" height="10" rx="2" fill="rgba(8,51,68,0.4)" stroke="#22d3ee" stroke-width="1" />
+        <text x="202" y="538" fill="#94a3b8" font-size="8">UI / gestures</text>
+        <rect x="180" y="546" width="16" height="10" rx="2" fill="rgba(6,78,59,0.4)" stroke="#34d399" stroke-width="1" />
+        <text x="202" y="554" fill="#94a3b8" font-size="8">Controller / audio logic</text>
+        <rect x="180" y="562" width="16" height="10" rx="2" fill="rgba(76,29,149,0.4)" stroke="#a78bfa" stroke-width="1" />
+        <text x="202" y="570" fill="#94a3b8" font-size="8">Data / assets / preferences</text>
+
+        <rect x="600" y="530" width="16" height="10" rx="2" fill="rgba(120,53,15,0.3)" stroke="#fbbf24" stroke-width="1" />
+        <text x="622" y="538" fill="#94a3b8" font-size="8">Remote HTTP service</text>
+        <rect x="600" y="546" width="16" height="10" rx="2" fill="rgba(30,41,59,0.5)" stroke="#94a3b8" stroke-width="1" />
+        <text x="622" y="554" fill="#94a3b8" font-size="8">External / local file</text>
+        <line x1="600" y1="567" x2="616" y2="567" stroke="#a78bfa" stroke-width="1.5" stroke-dasharray="3,3" />
+        <text x="622" y="570" fill="#94a3b8" font-size="8">Persisted state / async fetch</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot violet"></div>
+          <h3>Offline core</h3>
+        </div>
+        <ul>
+          <li>• Full Quran bundled in assets — 114 surahs, juz map</li>
+          <li>• Arabic plain text strips diacritics for search</li>
+          <li>• English and tajweed layers keyed by surah</li>
+          <li>• No account, no network needed to read</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot emerald"></div>
+          <h3>Recitation pipeline</h3>
+        </div>
+        <ul>
+          <li>• Isti'adha (once) → basmalah → ayah clip</li>
+          <li>• Clips warmed off-thread, cached in MediaPlayer map</li>
+          <li>• Timings JSON drives text highlight, not clip completion</li>
+          <li>• Source: LAN server or user-picked local folder</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-dot cyan"></div>
+          <h3>Interaction model</h3>
+        </div>
+        <ul>
+          <li>• Single tap play/pause, double tap switches language</li>
+          <li>• Long press search; two-finger tap opens settings</li>
+          <li>• Fling direction follows RTL/LTR setting</li>
+          <li>• UI is single-language at a time, rebuilt on switch</li>
+        </ul>
+      </div>
+    </div>
+
+    <p class="footer">
+      Ayat Mobile · module :mobileapp · compileSdk 34 / minSdk 24 · generated from repository sources · 2026-11-29
+    </p>
+  </div>
+</body>
+</html>
