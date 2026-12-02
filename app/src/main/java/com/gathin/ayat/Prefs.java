@@ -22,7 +22,7 @@ final class Prefs {
     static final String START_DUA = "startDua";   // play isti'adha on first launch (bool)
     static final String BASMALAH = "basmalah";   // play+show basmalah at each surah start (bool)
     private static final String DEFAULT_AUDIO_BASE =
-            "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3";
+            "http://192.168.3.41:8100/ayatq/%03d/%03d%03d.mp3";
 
     private final SharedPreferences p;
 
@@ -49,7 +49,10 @@ final class Prefs {
         // Migrate stale defaults / old servers to the current Docker audio server.
         if (v == null || v.trim().isEmpty()
                 || v.contains("192.168.3.79")
-                || v.contains("192.168.3.41:8080")) {
+                || v.contains("192.168.3.41:8080")
+                || v.contains("192.168.3.41:8100")
+                || v.contains("192.168.3.42:8080")
+                || v.contains("192.168.3.70:8100")) {
             v = DEFAULT_AUDIO_BASE;
             p.edit().putString(AUDIO_BASE, v).apply();
         }

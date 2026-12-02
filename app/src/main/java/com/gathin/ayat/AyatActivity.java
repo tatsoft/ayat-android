@@ -37,6 +37,7 @@ public class AyatActivity extends Activity {
     private TextView arabic, english, reference, counter, meta, hint, hintAr;
     private View englishRule;
     private ScrollView arabicScroll;
+    private TextView audioBtn;
     private int rotationMs = 15_000;
 
     // ---- AUDIO (network or local folder) ----
@@ -137,13 +138,77 @@ public class AyatActivity extends Activity {
         box.addView(arabicScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // FOOTER — fixed: hints in both languages.
-        View footerRule = new View(this);
-        footerRule.setBackgroundColor(Color.parseColor("#1FA97A"));
-        LinearLayout.LayoutParams fr = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 2);
-        fr.bottomMargin = dp(16);
-        box.addView(footerRule, fr);
+        // FOOTER — mobile-style fixed bar: ⚙ | ⇦ ▶ ⇨, evenly distributed.
+        LinearLayout footerBar = new LinearLayout(this);
+        footerBar.setOrientation(LinearLayout.HORIZONTAL);
+        footerBar.setGravity(Gravity.CENTER);
+        footerBar.setPadding(dp(16), dp(14), dp(16), dp(20));
+
+        // 1) Settings button — green rectangle with hint.
+        TextView settingsBtn = new TextView(this);
+        settingsBtn.setText("⚙ SETTINGS");
+        settingsBtn.setTextColor(Color.parseColor("#FFFFFF"));
+        settingsBtn.setTextSize(16);
+        settingsBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        settingsBtn.setGravity(Gravity.CENTER);
+        settingsBtn.setBackgroundColor(Color.parseColor("#1FA97A"));
+        settingsBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        settingsBtn.setMinWidth(dp(90));
+        settingsBtn.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        footerBar.addView(settingsBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 2) Play button — blue rectangle with hint.
+        audioBtn = new TextView(this);
+        audioBtn.setText("\u25B6");                    // ▶ play
+        audioBtn.setTextColor(Color.parseColor("#FFFFFF"));
+        audioBtn.setTextSize(24);
+        audioBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        audioBtn.setGravity(Gravity.CENTER);
+        audioBtn.setBackgroundColor(Color.parseColor("#2196F3"));
+        audioBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        audioBtn.setOnClickListener(v -> {
+            if (mp != null && mp.isPlaying()) {
+                mp.pause();
+                audioBtn.setText("\u25B6");            // ▶ play
+                updateHints(false);
+            } else {
+                loadAudio();
+                audioBtn.setText("\u23F8");            // ⏸ pause
+            }
+        });
+        footerBar.addView(audioBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 3) Next button — green rectangle with hint (RTL: next = LEFT).
+        TextView nextBtn = new TextView(this);
+        nextBtn.setText("\u27A4");                     // ⇨
+        nextBtn.setTextColor(Color.parseColor("#FFFFFF"));
+        nextBtn.setTextSize(20);
+        nextBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        nextBtn.setGravity(Gravity.CENTER);
+        nextBtn.setBackgroundColor(Color.parseColor("#1FA97A"));
+        nextBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        nextBtn.setOnClickListener(v -> step(1));
+        footerBar.addView(nextBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // 4) Prev button — green rectangle with hint (RTL: prev = RIGHT).
+        TextView prevBtn = new TextView(this);
+        prevBtn.setText("\u27A5");                     // ⇦
+        prevBtn.setTextColor(Color.parseColor("#FFFFFF"));
+        prevBtn.setTextSize(20);
+        prevBtn.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        prevBtn.setGravity(Gravity.CENTER);
+        prevBtn.setBackgroundColor(Color.parseColor("#1FA97A"));
+        prevBtn.setPadding(dp(16), dp(12), dp(16), dp(12));
+        prevBtn.setOnClickListener(v -> step(-1));
+        footerBar.addView(prevBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        box.addView(footerBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         hint = label(14, "#6F8C7C", Gravity.CENTER);
         box.addView(hint, row());
         hintAr = label(14, "#6F8C7C", Gravity.CENTER);
@@ -398,7 +463,7 @@ public class AyatActivity extends Activity {
             pendingBasmalah = false;
             showIntro(1);   // 001.mp3 = البسملة of this surah
         } else {
-            playClip(a.surah, a.number + 1, null);
+            playClip(a.surah, a.number, null);
         }
     }
 
@@ -419,7 +484,7 @@ public class AyatActivity extends Activity {
         String url;
         if ("local".equals(clipSource)) {
             String dir = prefs.localDir();
-            String rel = String.format("%04d/%03d.mp3", surah, fileNum);
+            String rel = String.format("%03d/%03d.mp3", surah, fileNum);
             url = dir.startsWith("/") ? "file://" + dir + "/" + rel
                     : dir + (dir.endsWith("/") ? "" : "/") + rel;
         } else {

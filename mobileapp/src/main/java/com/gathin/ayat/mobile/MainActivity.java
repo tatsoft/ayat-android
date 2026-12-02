@@ -78,7 +78,21 @@ public class MainActivity extends Activity {
     private static final int GOLD = 0xFFE8C87A, CREAM = 0xFFF5F0E1, INK = 0xFF0A1A12;
 
     private QuranData data;
-    private Map<String, String[]> en = new HashMap<>(), tajweed = new HashMap<>();
+    private Map<String, String[]> en;
+    private Map<String, String[]> tajweed;
+    private Map<String, String[]> getEnMap() throws Exception {
+        if (en == null) {
+            en = readMap("quran-en.json");
+        }
+        return en;
+    }
+
+    private Map<String, String[]> getTajweedMap() throws Exception {
+        if (tajweed == null) {
+            tajweed = readMap("quran-tajweed.json");
+        }
+        return tajweed;
+    }
     private SharedPreferences prefs;
     private final ExecutorService net = Executors.newFixedThreadPool(4);
     private MediaPlayer mp;

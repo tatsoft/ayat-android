@@ -121,7 +121,7 @@ public class SettingsActivity extends Activity {
         String[] languageLabels = {"Arabic + English", "Arabic only", "English only"};
         values[8].setText(languageLabels[lang]);
         values[9].setText(audio ? "On" : "Off");
-        audioBase = audioBase.trim().isEmpty() ? "http://192.168.3.41:8100/ayatq/%04d/%03d.mp3"
+        audioBase = audioBase.trim().isEmpty() ? "http://192.168.3.41:8100/ayatq/%03d/%03d%03d.mp3"
                 : audioBase;
         String base = audioBase.endsWith(".mp3") ? audioBase : audioBase + "/{0}/{1}.mp3";
         values[10].setText(base);
